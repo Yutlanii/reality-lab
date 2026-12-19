@@ -10,7 +10,7 @@ Estado: **v0.3.0 terminada** (`docs/EXPANSION-PLAN.md`, tareas 1–12). Hecho:
 
 Después (0.3.1): **límites de unidades ampliados** en todos los laboratorios y en el Resolver (escribir valores fuera del deslizador, escala de tiempo y encuadre automáticos, `tests/numerical/limits.test.ts`). 844 pruebas unitarias y 13 e2e en verde.
 
-El usuario también preguntó **cómo darle visibilidad** (no tiene físicos en sus redes). Se le recomendó publicarlo como web estática (GitHub Pages / Netlify / Cloudflare Pages) y compartirlo en comunidades de docentes y estudiantes. Si quiere, preparar el despliegue (workflow de GitHub Pages, `base` de Vite) **pidiéndole confirmación antes de crear repositorios o publicar**.
+**Publicado** (2026-12-19): web en https://yutlanii.github.io/reality-lab/ (rama `gh-pages`, GitHub Pages) y código en https://github.com/Yutlanii/reality-lab (rama `main`). Para actualizar la web: `npm run deploy`. El token de `gh` no tiene permiso `workflow`, por eso no hay GitHub Actions. Las publicaciones para redes están en `difusion/` (ignorada por git, solo local).
 
 El diseño se mantiene tal cual: lo nuevo sigue los mismos patrones (`docs/adding-a-simulation.md`).
 
