@@ -1,0 +1,249 @@
+/*
+ * Reality Lab v0.2 — design tokens.
+ * Light first: white surfaces, oxford-blue bands, one sharp accent the user can choose.
+ * Scenes and charts read these custom properties at draw time (rendering/theme.ts),
+ * so theme and accent changes repaint everything.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* ---- Brand fields */
+  --oxford: #0b1f4b;          /* bands, hero, primary ink */
+  --oxford-2: #16306b;
+  --oxford-ink: #ffffff;
+  --paper: #ffffff;
+
+  /* ---- Surfaces */
+  --bg-0: #f4f6fa;            /* app ground */
+  --bg-1: #ffffff;            /* panels */
+  --bg-2: #ffffff;            /* cards */
+  --bg-3: #eef1f7;            /* inputs, hover */
+  --bg-4: #e3e8f2;            /* pressed, selected */
+  --scene-bg: #fbfcfe;
+  --scene-grid: rgba(11, 31, 75, 0.05);
+  --scene-grid-major: rgba(11, 31, 75, 0.10);
+  --scene-axis: rgba(11, 31, 75, 0.42);
+  --scene-ground: #e9edf5;
+
+  /* ---- Lines */
+  --line-1: rgba(11, 31, 75, 0.07);
+  --line-2: rgba(11, 31, 75, 0.12);
+  --line-3: rgba(11, 31, 75, 0.22);
+
+  /* ---- Text */
+  --text-1: #0b1733;
+  --text-2: #4a5570;
+  --text-3: #6d7890;
+  --text-inverse: #ffffff;
+
+  /* ---- Accent (overridden by data-accent) */
+  --accent: #e0115f;
+  --accent-strong: #b80d4d;
+  --accent-soft: rgba(224, 17, 95, 0.09);
+  --accent-line: rgba(224, 17, 95, 0.35);
+  --accent-ink: #ffffff;
+
+  /* ---- Lab identities */
+  --lab-projectile: #f47230;
+  --lab-orbits: #6a4ce2;
+  --lab-pendulum: #00a383;
+  --lab-electric: #e23b4e;
+  --lab-incline: #0f8fb0;
+  --lab-spring: #7a9a1a;
+  --lab-collisions: #b4235a;
+  --lab-circuits: #c99400;
+  --lab-magnetic: #2f54d0;
+  --lab-waves: #0b7a75;
+  --lab-optics: #a16207;
+  --lab-gas: #6d635b;
+  --lab-modern: #7c3aed;
+
+  /* ---- Scientific semantics (fixed meaning in every lab) */
+  --sci-position: #257de0;
+  --sci-position-x: #1757ac;
+  --sci-velocity: #f47230;
+  --sci-velocity-x: #00936f;
+  --sci-speed: #d63a7a;
+  --sci-acceleration: #d63a7a;
+  --sci-kinetic: #00936f;
+  --sci-potential: #6a4ce2;
+  --sci-energy: #c28400;
+  --sci-momentum: #008a17;
+  --sci-angle: #257de0;
+  --sci-time: #008a17;
+  --sci-field: #f47230;
+  --sci-reference: #7a808c;
+  --sci-error: #e23b4e;
+  --charge-pos: #e23b4e;
+  --charge-neg: #257de0;
+  --div-neutral: #f1f2f5;
+  --trail: rgba(11, 23, 51, 0.45);
+
+  --run-1: #257de0;
+  --run-2: #f47230;
+  --run-3: #00a383;
+  --run-4: #c28400;
+  --run-5: #d63a7a;
+  --run-6: #008a17;
+
+  /* ---- Status (always with icon + label) */
+  --ok: #0f9d58;
+  --ok-text: #0b7a44;
+  --warn: #e8a100;
+  --serious: #f18a59;
+  --critical: #d93040;
+  --critical-text: #b4202f;
+
+  /* ---- Type */
+  --font-ui: 'Red Hat Text Variable', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Red Hat Display Variable', 'Red Hat Text Variable', 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
+  --text-scale: 1;
+  --fs-xs: calc(0.75rem * var(--text-scale));     /* 12 */
+  --fs-sm: calc(0.8125rem * var(--text-scale));   /* 13 */
+  --fs-md: calc(0.875rem * var(--text-scale));    /* 14 */
+  --fs-base: calc(0.9375rem * var(--text-scale)); /* 15 */
+  --fs-lg: calc(1.0625rem * var(--text-scale));   /* 17 */
+  --fs-xl: calc(1.375rem * var(--text-scale));    /* 22 */
+  --fs-2xl: calc(1.875rem * var(--text-scale));   /* 30 */
+  --fs-3xl: calc(2.625rem * var(--text-scale));   /* 42 */
+  --fs-hero: clamp(2.25rem, 4.6vw, 3.4rem);
+
+  /* ---- Spacing (4px grid) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+  --s-16: 64px;
+
+  /* ---- Shape & elevation */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --r-xl: 26px;
+  --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgba(11, 31, 75, 0.06);
+  --shadow-2: 0 8px 28px rgba(11, 31, 75, 0.10);
+  --shadow-3: 0 22px 60px rgba(11, 31, 75, 0.18);
+  --glass: rgba(255, 255, 255, 0.9);
+
+  /* ---- Motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 120ms;
+  --t-med: 220ms;
+  --t-slow: 420ms;
+
+  /* ---- Layout */
+  --topbar-h: 64px;
+  --panel-w: 360px;
+  --header-h: 56px;
+  --content-w: 1200px;
+}
+
+/* ---- Night: the same idea in the dark */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --oxford: #0e2357;
+  --oxford-2: #183273;
+  --paper: #0d1730;
+  --bg-0: #070f26;
+  --bg-1: #0c1631;
+  --bg-2: #0f1b3a;
+  --bg-3: #152346;
+  --bg-4: #1c2d57;
+  --scene-bg: #08112a;
+  --scene-grid: rgba(170, 190, 240, 0.06);
+  --scene-grid-major: rgba(170, 190, 240, 0.12);
+  --scene-axis: rgba(200, 212, 245, 0.42);
+  --scene-ground: #111d3d;
+  --line-1: rgba(190, 205, 255, 0.07);
+  --line-2: rgba(190, 205, 255, 0.12);
+  --line-3: rgba(190, 205, 255, 0.22);
+  --text-1: #eef2fb;
+  --text-2: #aab4cc;
+  --text-3: #7d89a6;
+  --text-inverse: #0b1733;
+  --accent: #ff4d8d;
+  --accent-strong: #ff76a8;
+  --accent-soft: rgba(255, 77, 141, 0.13);
+  --accent-line: rgba(255, 77, 141, 0.4);
+  --accent-ink: #1a0610;
+  --lab-projectile: #ff8a4c;
+  --lab-orbits: #9d87f5;
+  --lab-pendulum: #1ec7a2;
+  --lab-electric: #ff6b78;
+  --lab-incline: #3cc0e0;
+  --lab-spring: #a6c94a;
+  --lab-collisions: #f06292;
+  --lab-circuits: #f2c94c;
+  --lab-magnetic: #7c95f5;
+  --lab-waves: #34c6bd;
+  --lab-optics: #e0a33a;
+  --lab-gas: #b5aba2;
+  --lab-modern: #a78bfa;
+  --sci-position: #4f9df0;
+  --sci-position-x: #92c1f6;
+  --sci-velocity: #ff8a4c;
+  --sci-velocity-x: #1ec7a2;
+  --sci-speed: #f06aa2;
+  --sci-acceleration: #f06aa2;
+  --sci-kinetic: #1ec7a2;
+  --sci-potential: #9d87f5;
+  --sci-energy: #e3a72a;
+  --sci-momentum: #2fbf4a;
+  --sci-angle: #4f9df0;
+  --sci-time: #2fbf4a;
+  --sci-field: #ff8a4c;
+  --sci-reference: #8f98ad;
+  --sci-error: #ff6b78;
+  --charge-pos: #ff6b78;
+  --charge-neg: #4f9df0;
+  --div-neutral: #1b2546;
+  --trail: rgba(238, 242, 251, 0.5);
+  --run-1: #4f9df0;
+  --run-2: #ff8a4c;
+  --run-3: #1ec7a2;
+  --run-4: #e3a72a;
+  --run-5: #f06aa2;
+  --run-6: #2fbf4a;
+  --ok: #2fbf6a;
+  --ok-text: #5fd88f;
+  --critical: #ff5a68;
+  --critical-text: #ff8d97;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 10px 30px rgba(0, 0, 0, 0.4);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --glass: rgba(12, 22, 49, 0.9);
+}
+
+/* ---- Personal accent colours (Ajustes → Personalización) */
+:root[data-accent='blue'] { --accent: #2563eb; --accent-strong: #1d4fc4; --accent-soft: rgba(37, 99, 235, 0.09); --accent-line: rgba(37, 99, 235, 0.35); --accent-ink: #fff; }
+:root[data-accent='green'] { --accent: #0f8a5f; --accent-strong: #0a6d4a; --accent-soft: rgba(15, 138, 95, 0.1); --accent-line: rgba(15, 138, 95, 0.35); --accent-ink: #fff; }
+:root[data-accent='orange'] { --accent: #e8590c; --accent-strong: #c2470a; --accent-soft: rgba(232, 89, 12, 0.1); --accent-line: rgba(232, 89, 12, 0.35); --accent-ink: #fff; }
+:root[data-accent='violet'] { --accent: #7048e8; --accent-strong: #5a36cc; --accent-soft: rgba(112, 72, 232, 0.1); --accent-line: rgba(112, 72, 232, 0.35); --accent-ink: #fff; }
+:root[data-theme='dark'][data-accent='blue'] { --accent: #5b8cff; --accent-strong: #84a8ff; --accent-soft: rgba(91, 140, 255, 0.14); --accent-line: rgba(91, 140, 255, 0.42); --accent-ink: #071233; }
+:root[data-theme='dark'][data-accent='green'] { --accent: #34c98e; --accent-strong: #5fdcaa; --accent-soft: rgba(52, 201, 142, 0.14); --accent-line: rgba(52, 201, 142, 0.42); --accent-ink: #04190f; }
+:root[data-theme='dark'][data-accent='orange'] { --accent: #ff8c42; --accent-strong: #ffa66d; --accent-soft: rgba(255, 140, 66, 0.14); --accent-line: rgba(255, 140, 66, 0.42); --accent-ink: #1f0c00; }
+:root[data-theme='dark'][data-accent='violet'] { --accent: #a48bff; --accent-strong: #bba8ff; --accent-soft: rgba(164, 139, 255, 0.15); --accent-line: rgba(164, 139, 255, 0.42); --accent-ink: #0f0626; }
+
+/* ---- Larger text option */
+:root[data-text='large'] { --text-scale: 1.12; }
+
+:root[data-motion='reduced'] {
+  --t-fast: 0ms;
+  --t-med: 0ms;
+  --t-slow: 0ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) {
+    --t-fast: 0ms;
+    --t-med: 0ms;
+    --t-slow: 0ms;
+  }
+}
