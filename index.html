@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Reality Lab: entiende y resuelve problemas de física viéndolos ocurrir." />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Reality Lab" />
+    <meta property="og:title" content="Reality Lab: física que puedes ver" />
+    <meta property="og:description" content="14 laboratorios interactivos de física con ecuaciones reales: tiro parabólico, órbitas, circuitos, óptica, relatividad… Resuelve problemas y mira cómo ocurren. Gratis, en el navegador." />
+    <meta property="og:url" content="https://yutlanii.github.io/reality-lab/" />
+    <meta property="og:image" content="https://yutlanii.github.io/reality-lab/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="es_ES" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Reality Lab: física que puedes ver" />
+    <meta name="twitter:description" content="14 laboratorios interactivos de física con ecuaciones reales. Gratis, en el navegador." />
+    <meta name="twitter:image" content="https://yutlanii.github.io/reality-lab/og.png" />
+    <title>Reality Lab</title>
+    <script>
+      // Apply the saved theme before first paint to avoid a flash.
+      try {
+        var s = JSON.parse(localStorage.getItem('rl.settings.v2') || '{}');
+        var d = document.documentElement;
+        var t = s.theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : (s.theme === 'dark' ? 'dark' : 'light');
+        d.dataset.theme = t;
+        if (s.accent && s.accent !== 'magenta') d.dataset.accent = s.accent;
+        if (s.textSize === 'large') d.dataset.text = 'large';
+      } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="./assets/index-179gH5eO.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/react-C3c38EsY.js">
+    <link rel="modulepreload" crossorigin href="./assets/katex-C3YbuKB9.js">
+    <link rel="modulepreload" crossorigin href="./assets/validation-DMeUaKWL.js">
+    <link rel="stylesheet" crossorigin href="./assets/katex-DMZ4qLFT.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-8S8UPqUX.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Reality Lab necesita JavaScript para ejecutar las simulaciones.</noscript>
+  </body>
+</html>
