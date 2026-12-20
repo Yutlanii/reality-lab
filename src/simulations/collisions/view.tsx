@@ -8,7 +8,7 @@ import type { LabDefinition, LabViewProps } from '../view-types';
 import { CART, collisionModel, momentum, TRACK, type CollisionParams, type CollisionState } from './model';
 
 /** Cart height grows with mass (cube root up to 50 kg, then slowly) so 1 g and 10⁸ kg both fit the scene. */
-const cartHeight = (m: number) => Math.min(1.3, 0.32 + 0.12 * Math.cbrt(Math.min(m, 50)) + 0.06 * Math.log10(Math.max(1, m / 50)));
+export const cartHeight = (m: number) => Math.min(1.3, 0.32 + 0.12 * Math.cbrt(Math.min(m, 50)) + 0.06 * Math.log10(Math.max(1, m / 50)));
 
 function drawCart(ctx: CanvasRenderingContext2D, cam: Camera2D, x: number, m: number, col: string, label: string) {
   const h = cartHeight(m);

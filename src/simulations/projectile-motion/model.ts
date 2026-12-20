@@ -18,7 +18,9 @@ export interface ProjectileParams {
   mass: number; // kg
   diameter: number; // m (sphere → frontal area π d²/4)
   cd: number; // drag coefficient
-  rho: number; // air density kg/m³
+  rho: number; // air density kg/m³ (at y = 0 with the exponential atmosphere)
+  wind: number; // horizontal wind, m/s (+ = in the launch direction)
+  thinning: boolean; // exponential atmosphere: ρ(y) = ρ₀ e^(−y/H)
   showVelocity: boolean;
   showAcceleration: boolean;
   showComponents: boolean;
@@ -43,6 +45,8 @@ const defaults: ProjectileParams = {
   diameter: 0.074,
   cd: 0.47,
   rho: 1.225,
+  wind: 0,
+  thinning: false,
   showVelocity: true,
   showAcceleration: false,
   showComponents: false,
@@ -69,6 +73,8 @@ const params: ParamSpec[] = [
   { kind: 'number', key: 'diameter', label: 'Diámetro (esfera)', symbol: 'd', unit: 'm', min: 0.005, max: 2, limits: [1e-4, 100], step: 0.001, scale: 'log', precision: 3, group: 'drag', level: 'advanced' },
   { kind: 'number', key: 'cd', label: 'Coef. de arrastre', symbol: 'C_d', unit: '', min: 0.05, max: 2, limits: [0.01, 10], step: 0.01, precision: 2, group: 'drag', level: 'advanced' },
   { kind: 'number', key: 'rho', label: 'Densidad del aire', symbol: 'ρ', unit: 'kg/m³', min: 0, max: 5, limits: [0, 2000], step: 0.001, precision: 3, group: 'drag', level: 'advanced' },
+  { kind: 'number', key: 'wind', label: 'Viento horizontal', symbol: 'w', unit: 'm/s', min: -30, max: 30, limits: [-1e4, 1e4], step: 0.5, precision: 1, group: 'environment', level: 'learn', description: 'Positivo: a favor del lanzamiento; negativo: en contra. El arrastre depende de la velocidad respecto al aire, v − w.' },
+  { kind: 'boolean', key: 'thinning', label: 'El aire se enrarece con la altura', group: 'drag', level: 'advanced', description: 'Atmósfera exponencial: ρ(y) = ρ₀·e^(−y/H) con H = 8.5 km. Importa en vuelos de varios kilómetros.' },
   { kind: 'boolean', key: 'showVelocity', label: 'Vector velocidad', group: 'display', level: 'explore', resets: false },
   { kind: 'boolean', key: 'showComponents', label: 'Componentes vₓ, v_y', group: 'display', level: 'learn', resets: false },
   { kind: 'boolean', key: 'showAcceleration', label: 'Vector aceleración', group: 'display', level: 'explore', resets: false },
@@ -93,25 +99,37 @@ export function dragFactor(p: ProjectileParams): number {
   return (0.5 * p.rho * p.cd * area) / p.mass; // 1/m
 }
 
+/** Scale height of the exponential atmosphere (m). */
+export const SCALE_HEIGHT = 8500;
+
+/** Air density relative to ρ₀ at height y (1 unless the atmosphere thins with height). */
+export function densityRatio(p: ProjectileParams, y: number): number {
+  return p.thinning ? Math.exp(-Math.max(y, -5 * SCALE_HEIGHT) / SCALE_HEIGHT) : 1;
+}
+
+/** Acceleration for velocity (vx, vy) at height y: gravity plus drag against the air (which moves at w). */
+export function accelAt(p: ProjectileParams, y: number, vx: number, vy: number): [number, number] {
+  const k = dragFactor(p);
+  if (k === 0) return [0, -p.g];
+  const kk = k * densityRatio(p, y);
+  const rx = vx - p.wind, ry = vy;
+  const sp = Math.hypot(rx, ry);
+  return [-kk * sp * rx, -p.g - kk * sp * ry];
+}
+
 /** Derivative of [x, y, vx, vy]. */
 export function makeDerivative(p: ProjectileParams) {
-  const k = dragFactor(p);
-  const g = p.g;
   return (_t: number, s: Float64Array, out: Float64Array): void => {
-    const vx = s[2]!;
-    const vy = s[3]!;
-    const sp = Math.hypot(vx, vy);
-    out[0] = vx;
-    out[1] = vy;
-    out[2] = -k * sp * vx;
-    out[3] = -g - k * sp * vy;
+    const [ax, ay] = accelAt(p, s[1]!, s[2]!, s[3]!);
+    out[0] = s[2]!;
+    out[1] = s[3]!;
+    out[2] = ax;
+    out[3] = ay;
   };
 }
 
-function accel(p: ProjectileParams, vx: number, vy: number): [number, number] {
-  const k = dragFactor(p);
-  const sp = Math.hypot(vx, vy);
-  return [-k * sp * vx, -p.g - k * sp * vy];
+function accel(p: ProjectileParams, vx: number, vy: number, y = 0): [number, number] {
+  return accelAt(p, y, vx, vy);
 }
 
 export function createState(p: ProjectileParams): ProjectileState {
@@ -144,9 +162,13 @@ export function step(s: ProjectileState, p: ProjectileParams, dt: number): void 
   const k = dragFactor(p);
   if (k === 0) return stepOnce(s, p, dt);
   let left = dt;
-  for (let i = 0; i < 20_000 && left > 0 && !s.impact && !s.shortOfLevel; i++) {
-    const sp = Math.hypot(s.y[2]!, s.y[3]!);
-    const h = Math.min(left, sp > 0 ? 0.05 / (k * sp) : left);
+  for (let i = 0; i < 200_000 && left > 0 && !s.impact && !s.shortOfLevel; i++) {
+    // Each substep lasts at most 5 % of the drag time 1/(k|v_rel|) and of the relaxation
+    // time to the terminal speed, v_t/g = 1/√(kg) (which matters when starting from rest).
+    const kk = k * densityRatio(p, s.y[1]!);
+    const sp = Math.hypot(s.y[2]! - p.wind, s.y[3]!);
+    const tRelax = p.g > 0 ? 1 / Math.sqrt(kk * p.g) : Infinity;
+    const h = Math.min(left, sp > 0 ? 0.05 / (kk * sp) : left, 0.05 * tRelax);
     stepOnce(s, p, h < left * 1e-9 ? left : h);
     left -= h;
   }
@@ -168,8 +190,8 @@ function stepOnce(s: ProjectileState, p: ProjectileParams, dt: number): void {
 
   // Apex: vy changes sign from + to − (dense output with Hermite on vy using ay).
   if (!s.apex && vy0 > 0 && vy1 <= 0) {
-    const ay0 = accel(p, vx0, vy0)[1];
-    const ay1 = accel(p, vx1, vy1)[1];
+    const ay0 = accel(p, vx0, vy0, y0)[1];
+    const ay1 = accel(p, vx1, vy1, y1)[1];
     const sFrac = hermiteCrossing(vy0, ay0, vy1, ay1, dt, 0);
     const ax = hermite(x0, vx0, x1, vx1, dt, sFrac);
     const ay = hermite(y0, vy0, y1, vy1, dt, sFrac);
@@ -454,11 +476,13 @@ export const projectileModel: SimulationModel<ProjectileParams, ProjectileState>
   params,
   defaults,
   presets: [
-    { id: 'classic', label: 'Lanzamiento clásico', description: '25 m/s a 50°, Tierra, sin aire.', params: { v0: 25, angle: 50, h0: 0, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: false } },
-    { id: 'cliff', label: 'Desde un acantilado', description: 'Lanzamiento horizontal desde 40 m.', params: { v0: 15, angle: 0, h0: 40, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: false } },
-    { id: 'baseball', label: 'Pelota de béisbol', description: '40 m/s, 35°, con arrastre.', params: { v0: 40, angle: 35, h0: 1, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: true, mass: 0.145, diameter: 0.074, cd: 0.35, rho: 1.225 } },
-    { id: 'moon-golf', label: 'Golf lunar', description: '30 m/s, 30°, en la Luna.', params: { v0: 30, angle: 30, h0: 0, hf: 0, planet: 'moon', g: PLANETS.moon.g, drag: false } },
-    { id: 'uphill', label: 'Hacia una meseta', description: 'Aterriza 15 m por encima del lanzamiento.', params: { v0: 28, angle: 55, h0: 0, hf: 15, planet: 'earth', g: PLANETS.earth.g, drag: false } },
+    { id: 'classic', label: 'Lanzamiento clásico', description: '25 m/s a 50°, Tierra, sin aire.', params: { v0: 25, angle: 50, h0: 0, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: false, wind: 0, thinning: false } },
+    { id: 'cliff', label: 'Desde un acantilado', description: 'Lanzamiento horizontal desde 40 m.', params: { v0: 15, angle: 0, h0: 40, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: false, wind: 0, thinning: false } },
+    { id: 'baseball', label: 'Pelota de béisbol', description: '40 m/s, 35°, con arrastre.', params: { v0: 40, angle: 35, h0: 1, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: true, mass: 0.145, diameter: 0.074, cd: 0.35, rho: 1.225, wind: 0, thinning: false } },
+    { id: 'headwind', label: 'Contra el viento', description: 'Balón de fútbol a 25 m/s con 10 m/s de viento en contra.', params: { v0: 25, angle: 40, h0: 0, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: true, mass: 0.43, diameter: 0.22, cd: 0.25, rho: 1.225, wind: -10, thinning: false } },
+    { id: 'skydiver', label: 'Caída de un paracaidista', description: 'Cae desde 3000 m sin abrir el paracaídas: llega a su velocidad límite.', params: { v0: 0, angle: -90, h0: 3000, hf: 0, planet: 'earth', g: PLANETS.earth.g, drag: true, mass: 80, diameter: 0.6, cd: 1.0, rho: 1.225, wind: 0, thinning: true } },
+    { id: 'moon-golf', label: 'Golf lunar', description: '30 m/s, 30°, en la Luna.', params: { v0: 30, angle: 30, h0: 0, hf: 0, planet: 'moon', g: PLANETS.moon.g, drag: false, wind: 0, thinning: false } },
+    { id: 'uphill', label: 'Hacia una meseta', description: 'Aterriza 15 m por encima del lanzamiento.', params: { v0: 28, angle: 55, h0: 0, hf: 15, planet: 'earth', g: PLANETS.earth.g, drag: false, wind: 0, thinning: false } },
   ],
   validate(raw) {
     const r = validateScalars<ProjectileParams>(raw, params, defaults);
@@ -471,6 +495,7 @@ export const projectileModel: SimulationModel<ProjectileParams, ProjectileState>
     }
     return r;
   },
+  inactiveParams: (p) => (p.drag ? [] : ['wind', 'thinning', 'mass', 'diameter', 'cd', 'rho']),
   applyChange(p, key, value) {
     const next = { ...p, [key]: value } as ProjectileParams;
     if (key === 'planet' && value !== 'custom') {
@@ -501,7 +526,7 @@ export const projectileModel: SimulationModel<ProjectileParams, ProjectileState>
   measurements(s, p) {
     const [x, y, vx, vy] = s.y as unknown as [number, number, number, number];
     const ideal = idealSolution(p);
-    const [ax, ay] = accel(p, vx, vy);
+    const [ax, ay] = accel(p, vx, vy, y);
     const m: Measurement[] = [
       { id: 't', label: 'Tiempo', symbol: 't', value: s.t, unit: 's', precision: 2, level: 'explore', kind: 'live' },
       { id: 'x', label: 'Posición x', symbol: 'x', value: x, unit: 'm', precision: 2, level: 'explore', kind: 'live' },

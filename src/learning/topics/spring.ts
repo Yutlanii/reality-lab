@@ -1,7 +1,7 @@
 /** Spring / simple harmonic motion: Resolver problems and the Academia course. */
 import type { AnyModel } from '../../simulations/core/types';
 import { measuredPeriod, springModel, type SpringParams, type SpringState } from '../../simulations/spring/model';
-import { G_INPUT, G_PRESETS, runModel, tn, type Problem } from '../problem-kit';
+import { G_INPUT, G_PRESETS, runModel, tn, type Problem, type SolutionStep } from '../problem-kit';
 import { fromExperiment, type Course } from '../course-kit';
 import type { TopicModule } from './index';
 
@@ -98,6 +98,67 @@ const problems: Problem[] = [
     verify: (v) => {
       const s = simulate({ k: v.k, m: v.m, x0: v.A, v0: 0, b: 0, F0: 0 }, 1);
       return { how: 'Se dejó oscilar el bloque una vuelta completa y se registró la mayor velocidad alcanzada.', values: { vmax: s.maxAbsV, E: 0.5 * v.m * s.maxAbsV ** 2 } };
+    },
+  },
+  {
+    id: 'spring-dry-friction',
+    topic: 'spring',
+    title: 'Muelle sobre el suelo con rozamiento',
+    summary: 'Rozamiento seco: la amplitud baja lo mismo en cada oscilación y el bloque se para.',
+    statement: (v) => `Un bloque de ${v.m} kg unido a un muelle de k = ${v.k} N/m se estira ${v.A} m sobre un suelo horizontal con coeficiente de rozamiento μ = ${v.mu} (g = ${v.g} m/s²) y se suelta. ¿Cuánta amplitud pierde en cada oscilación, cuántas veces se para momentáneamente y dónde se queda quieto al final?`,
+    inputs: [
+      K_INPUT,
+      { ...M_INPUT, value: 1 },
+      { key: 'A', label: 'Estiramiento inicial', symbol: 'x_0', unit: 'm', value: 0.4, min: 1e-9, max: 1e3, step: 0.01 },
+      { key: 'mu', label: 'Rozamiento con el suelo', symbol: '\\mu', unit: '', value: 0.05, min: 1e-6, max: 100, step: 0.005 },
+      G_INPUT,
+    ],
+    presets: [
+      { label: 'Poco rozamiento', values: { k: 20, m: 1, A: 0.4, mu: 0.02 } },
+      { label: 'Mucho rozamiento', values: { k: 20, m: 1, A: 0.4, mu: 0.2 } },
+      { label: 'Muelle rígido', values: { k: 500, m: 2, A: 0.05, mu: 0.1 } },
+    ],
+    solve: (v) => {
+      const delta = (v.mu * v.m * v.g) / v.k;
+      const steps: SolutionStep[] = [
+        { title: 'Fuerzas mientras desliza', tex: String.raw`m\ddot x = -k x \mp \mu m g`, note: 'El rozamiento seco tiene módulo constante μmg y cambia de sentido con la velocidad: en cada media oscilación el bloque oscila alrededor de x = ±μmg/k.' },
+        { title: 'Desplazamiento del centro', tex: String.raw`\delta = \frac{\mu m g}{k} = \frac{${tn(v.mu)}\cdot ${tn(v.m)}\cdot ${tn(v.g)}}{${tn(v.k)}} = ${tn(delta)}\ \mathrm{m}` },
+      ];
+      if (v.A <= delta) {
+        steps.push({ title: 'No llega a moverse', tex: String.raw`k x_0 = ${tn(v.k * v.A)}\ \mathrm{N} \le \mu m g = ${tn(v.mu * v.m * v.g)}\ \mathrm{N}`, note: 'El rozamiento estático aguanta la fuerza del muelle.' });
+        return { steps, results: [{ id: 'dA', label: 'Pérdida de amplitud por oscilación', symbol: '4\\delta', value: 4 * delta, unit: 'm' }, { id: 'n', label: 'Paradas momentáneas', symbol: 'n', value: 0, unit: '' }, { id: 'xf', label: 'Posición final', symbol: 'x_f', value: v.A, unit: 'm' }] };
+      }
+      const n = Math.ceil((v.A - delta) / (2 * delta) - 1e-12);
+      const xf = (n % 2 === 0 ? 1 : -1) * (v.A - 2 * n * delta);
+      steps.push(
+        { title: 'Pérdida en cada media oscilación', tex: String.raw`|x_{n+1}| = |x_n| - 2\delta \;\Rightarrow\; \text{por oscilación completa: } 4\delta = ${tn(4 * delta)}\ \mathrm{m}`, note: 'A diferencia del amortiguamiento viscoso (que reduce la amplitud en proporción), aquí baja siempre lo mismo: decae en línea recta. El periodo no cambia: 2π√(m/k).' },
+        { title: '¿Cuándo se para del todo?', tex: String.raw`\text{Se queda quieto en cuanto } |x| \le \delta:\quad n = \left\lceil \frac{x_0 - \delta}{2\delta} \right\rceil = ${n}` },
+        { title: 'Posición final', tex: String.raw`x_f = (-1)^n\,(x_0 - 2n\delta) = ${tn(xf)}\ \mathrm{m}`, note: 'Casi nunca se para justo en el equilibrio: se queda donde el muelle ya no vence al rozamiento estático.' },
+      );
+      return {
+        steps,
+        results: [
+          { id: 'dA', label: 'Pérdida de amplitud por oscilación', symbol: '4\\delta', value: 4 * delta, unit: 'm' },
+          { id: 'n', label: 'Paradas momentáneas', symbol: 'n', value: n, unit: '' },
+          { id: 'xf', label: 'Posición final', symbol: 'x_f', value: xf, unit: 'm' },
+        ],
+      };
+    },
+    sim: (v) => ({ orientation: 'horizontal', k: v.k, m: v.m, x0: v.A, v0: 0, b: 0, F0: 0, mu: v.mu, g: v.g }),
+    verify: (v, s) => {
+      const n = s.results.find((r) => r.id === 'n')!.value;
+      const raw = { ...springModel.defaults, orientation: 'horizontal', k: v.k, m: v.m, x0: v.A, v0: 0, b: 0, F0: 0, mu: v.mu, g: v.g };
+      if (n > 300) {
+        // Too many swings to wait for the end: measure the loss in the first oscillation.
+        const { s: st } = runModel<SpringParams, SpringState>(springModel, raw, (q) => q.turns.length >= 2, 5_000_000);
+        if (st.turns.length < 2) return null;
+        return { how: 'Se soltó el bloque en el laboratorio con rozamiento seco y se midieron sus dos primeros puntos de parada (son demasiadas oscilaciones para esperar al final).', values: { dA: 2 * (Math.abs(st.turns[0]!) - Math.abs(st.turns[1]!)) } };
+      }
+      const { s: st } = runModel<SpringParams, SpringState>(springModel, raw, () => false, 5_000_000);
+      if (!st.stuck) return null;
+      const values: Record<string, number> = { n: st.turns.length, xf: st.y[0]! };
+      if (st.turns.length >= 2) values.dA = 2 * (Math.abs(st.turns[0]!) - Math.abs(st.turns[1]!));
+      return { how: 'Se soltó el bloque en el laboratorio con rozamiento seco y se registraron los puntos donde se para momentáneamente hasta que se queda quieto.', values };
     },
   },
 ];

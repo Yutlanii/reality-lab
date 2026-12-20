@@ -6,6 +6,9 @@ import { formatNumber, texNumber } from '../../utilities/format';
  * RC: R dq/dt + q/C = V (charge) or R dq/dt + q/C = 0 (discharge). The exact
  * exponential update q(t+h) = q∞ + (q − q∞)·e^(−h/τ) is used, so the result does
  * not depend on the time step.
+ *
+ * The battery may have an internal resistance r (in series with it): it lowers the
+ * terminal voltage under load and slows the charge, τ = (R + r)C.
  */
 import type { Diagnostic, GuidedExperiment, Measurement, ParamSpec, SimulationModel } from '../core/types';
 import { validateScalars } from '../core/validation';
@@ -15,7 +18,8 @@ export type RcPhase = 'charge' | 'discharge';
 
 export interface CircuitParams {
   circuit: CircuitKind;
-  V: number; // V
+  V: number; // V (emf of the battery)
+  r: number; // Ω, internal resistance of the battery
   R1: number; // Ω
   R2: number; // Ω
   C: number; // µF
@@ -23,7 +27,7 @@ export interface CircuitParams {
   showCurrent: boolean;
 }
 
-const defaults: CircuitParams = { circuit: 'rc', V: 9, R1: 1000, R2: 2000, C: 1000, phase: 'charge', showCurrent: true };
+const defaults: CircuitParams = { circuit: 'rc', V: 9, r: 0, R1: 1000, R2: 2000, C: 1000, phase: 'charge', showCurrent: true };
 
 const params: ParamSpec[] = [
   {
@@ -35,6 +39,7 @@ const params: ParamSpec[] = [
     ],
   },
   { kind: 'number', key: 'V', label: 'Tensión de la pila', symbol: 'V', unit: 'V', min: 0.5, max: 24, limits: [1e-6, 1e6], step: 0.5, precision: 1, group: 'circuit', level: 'explore' },
+  { kind: 'number', key: 'r', label: 'Resistencia interna de la pila', symbol: 'r', unit: 'Ω', min: 0, max: 100, limits: [0, 1e12], step: 0.1, precision: 1, group: 'circuit', level: 'learn', description: 'Las pilas reales tienen una pequeña resistencia propia (una pila AA nueva ≈ 0.2 Ω, gastada varios Ω): con corriente, la tensión en bornes baja a V − I·r. 0 = pila ideal.' },
   { kind: 'number', key: 'R1', label: 'Resistencia R₁', symbol: 'R₁', unit: 'Ω', min: 1, max: 100000, limits: [1e-6, 1e12], step: 1, scale: 'log', precision: 0, group: 'circuit', level: 'explore' },
   { kind: 'number', key: 'R2', label: 'Resistencia R₂', symbol: 'R₂', unit: 'Ω', min: 1, max: 100000, limits: [1e-6, 1e12], step: 1, scale: 'log', precision: 0, group: 'circuit', level: 'explore', },
   { kind: 'number', key: 'C', label: 'Capacidad', symbol: 'C', unit: 'µF', min: 1, max: 10000, limits: [1e-6, 1e9], step: 1, scale: 'log', precision: 0, group: 'circuit', level: 'explore', },
@@ -62,16 +67,22 @@ export interface CircuitState {
   done: boolean;
 }
 
-export const tau = (p: CircuitParams): number => p.R1 * p.C * MICRO;
+/** Time constant: the battery (and its internal resistance) is only in the loop while charging. */
+export const tau = (p: CircuitParams): number => (p.R1 + (p.phase === 'charge' ? p.r : 0)) * p.C * MICRO;
+/** Equivalent resistance of the external circuit (without the internal resistance). */
 export const equivalentResistance = (p: CircuitParams): number => (p.circuit === 'series' ? p.R1 + p.R2 : p.circuit === 'parallel' ? (p.R1 * p.R2) / (p.R1 + p.R2) : p.R1);
+/** Current through the battery for the resistor circuits: I = V/(R_eq + r). */
+export const batteryCurrent = (p: CircuitParams): number => p.V / (equivalentResistance(p) + p.r);
+/** Terminal voltage of the battery with the resistor circuits: V − I·r. */
+export const terminalVoltage = (p: CircuitParams): number => p.V - batteryCurrent(p) * p.r;
 const ONE_MINUS_INV_E = 1 - Math.exp(-1);
 
 /** Branch currents (A): RC → [I, 0]; series → [I, I]; parallel → [I1, I2]. */
 export function currents(p: CircuitParams, s: CircuitState): [number, number] {
-  if (p.circuit === 'series') { const I = p.V / (p.R1 + p.R2); return [I, I]; }
-  if (p.circuit === 'parallel') return [p.V / p.R1, p.V / p.R2];
+  if (p.circuit === 'series') { const I = batteryCurrent(p); return [I, I]; }
+  if (p.circuit === 'parallel') { const Vt = terminalVoltage(p); return [Vt / p.R1, Vt / p.R2]; }
   const Vc = s.q / (p.C * MICRO);
-  return [p.phase === 'charge' ? (p.V - Vc) / p.R1 : -Vc / p.R1, 0];
+  return [p.phase === 'charge' ? (p.V - Vc) / (p.R1 + p.r) : -Vc / p.R1, 0];
 }
 export const capacitorVoltage = (p: CircuitParams, s: CircuitState): number => s.q / (p.C * MICRO);
 
@@ -177,6 +188,27 @@ const experiments: GuidedExperiment<CircuitParams, CircuitState>[] = [
       return { done: false, progress: `Corriente actual: ${(I * 1000).toFixed(2)} mA.` };
     },
   },
+  {
+    id: 'max-power',
+    title: 'Máxima potencia de una pila real',
+    objective: 'Una pila de 9 V con resistencia interna r = 5 Ω alimenta dos resistencias en serie. Elige R₁ y R₂ para que les llegue la mayor potencia posible.',
+    setup: { circuit: 'series', V: 9, r: 5, R1: 20, R2: 20 },
+    instructions: ['Mira en Datos la potencia que reciben las resistencias.', 'Cambia R₁ y R₂ (por ejemplo, bájalas) y observa cómo cambia esa potencia.', 'Busca el máximo.'],
+    hints: ['Con R muy grande casi no pasa corriente; con R muy pequeña casi toda la potencia se queda en la pila.', 'El máximo está cuando la resistencia externa es igual a la interna: R₁ + R₂ = r.'],
+    explanation: 'La potencia en la carga es P = ε²R/(R + r)², que es máxima cuando R = r (teorema de máxima transferencia de potencia): P_max = ε²/(4r) ≈ 4.05 W. En ese punto la pila pierde dentro tanta potencia como entrega, así que el rendimiento es solo del 50 %. Por eso se usa para adaptar señales (antenas, altavoces) y no para alimentar aparatos.',
+    scoreLabel: 'Potencia en las resistencias',
+    scoreUnit: 'W',
+    scoreBetter: 'max',
+    check: (ctx) => {
+      const p = ctx.params;
+      if (p.circuit !== 'series') return { done: false, progress: 'Usa el circuito en serie.' };
+      if (!(p.r > 0)) return { done: false, progress: 'La pila debe tener resistencia interna.' };
+      const R = p.R1 + p.R2;
+      const P = (p.V * p.V * R) / (R + p.r) ** 2;
+      if (Math.abs(R - p.r) <= 0.05 * p.r) return { done: true, score: P };
+      return { done: false, progress: `Ahora llegan ${formatNumber(P)} W a las resistencias (R₁ + R₂ = ${formatNumber(R)} Ω).` };
+    },
+  },
 ];
 
 /* ------------------------------------------------------------------ model */
@@ -201,11 +233,12 @@ export const circuitModel: SimulationModel<CircuitParams, CircuitState> = {
   params,
   defaults,
   presets: [
-    { id: 'rc-1s', label: 'RC de 1 s', description: '1 kΩ y 1000 µF.', params: { circuit: 'rc', phase: 'charge', R1: 1000, C: 1000 } },
-    { id: 'rc-slow', label: 'Carga lenta', description: 'τ = 10 s.', params: { circuit: 'rc', phase: 'charge', R1: 10000, C: 1000 } },
-    { id: 'discharge', label: 'Descarga', params: { circuit: 'rc', phase: 'discharge', R1: 1000, C: 1000 } },
-    { id: 'series', label: 'Serie', description: '300 Ω + 600 Ω.', params: { circuit: 'series', V: 9, R1: 300, R2: 600 } },
-    { id: 'parallel', label: 'Paralelo', description: 'Dos resistencias iguales.', params: { circuit: 'parallel', V: 12, R1: 100, R2: 100 } },
+    { id: 'rc-1s', label: 'RC de 1 s', description: '1 kΩ y 1000 µF.', params: { circuit: 'rc', phase: 'charge', R1: 1000, C: 1000, r: 0 } },
+    { id: 'rc-slow', label: 'Carga lenta', description: 'τ = 10 s.', params: { circuit: 'rc', phase: 'charge', R1: 10000, C: 1000, r: 0 } },
+    { id: 'discharge', label: 'Descarga', params: { circuit: 'rc', phase: 'discharge', R1: 1000, C: 1000, r: 0 } },
+    { id: 'series', label: 'Serie', description: '300 Ω + 600 Ω.', params: { circuit: 'series', V: 9, R1: 300, R2: 600, r: 0 } },
+    { id: 'parallel', label: 'Paralelo', description: 'Dos resistencias iguales.', params: { circuit: 'parallel', V: 12, R1: 100, R2: 100, r: 0 } },
+    { id: 'worn', label: 'Pila gastada', description: 'Pila de 9 V con 30 Ω internos alimentando 100 Ω: la tensión en bornes cae.', params: { circuit: 'series', V: 9, r: 30, R1: 50, R2: 50 } },
   ],
   validate: (raw) => validateScalars<CircuitParams>(raw, params, defaults),
   inactiveParams: (p) => (p.circuit === 'rc' ? ['R2'] : ['C', 'phase']),
@@ -235,21 +268,26 @@ export const circuitModel: SimulationModel<CircuitParams, CircuitState> = {
         { id: 'U', label: 'Energía en el condensador', symbol: '½CV_C²', value: 0.5 * p.C * MICRO * Vc * Vc, unit: 'J', precision: 4, level: 'learn', kind: 'live' },
         { id: 't63', label: 'Tiempo hasta el 63 %', symbol: 't₆₃', value: s.t63, unit: 's', precision: 4, level: 'explore', kind: 'result', note: p.phase === 'discharge' ? 'Solo en la carga' : undefined },
         { id: 't50', label: 'Tiempo hasta la mitad', symbol: 't₅₀', value: s.t50, unit: 's', precision: 4, level: 'explore', kind: 'result', note: p.phase === 'charge' ? 'Solo en la descarga' : undefined },
-        { id: 'tau', label: 'Constante de tiempo', symbol: 'τ = RC', value: tau(p), unit: 's', precision: 4, level: 'explore', kind: 'predicted' },
-        { id: 'I0', label: 'Corriente inicial', symbol: 'V/R', value: mA(p.V / p.R1), unit: 'mA', precision: 3, level: 'explore', kind: 'predicted' },
+        { id: 'tau', label: 'Constante de tiempo', symbol: p.r > 0 && p.phase === 'charge' ? 'τ = (R + r)C' : 'τ = RC', value: tau(p), unit: 's', precision: 4, level: 'explore', kind: 'predicted' },
+        { id: 'I0', label: 'Corriente inicial', symbol: p.r > 0 && p.phase === 'charge' ? 'V/(R + r)' : 'V/R', value: mA(p.V / (p.R1 + (p.phase === 'charge' ? p.r : 0))), unit: 'mA', precision: 3, level: 'explore', kind: 'predicted' },
         { id: 'Q', label: 'Carga máxima', symbol: 'Q = CV', value: p.C * p.V, unit: 'µC', precision: 1, level: 'learn', kind: 'predicted' },
         { id: 'thalf', label: 'Vida media', symbol: 'τ ln 2', value: tau(p) * Math.LN2, unit: 's', precision: 4, level: 'learn', kind: 'predicted' },
       ];
       return m;
     }
     const m: Measurement[] = [
-      { id: 'I', label: 'Corriente total', symbol: 'I', value: mA(p.V / Req), unit: 'mA', precision: 3, level: 'explore', kind: 'live' },
+      { id: 'I', label: 'Corriente total', symbol: p.r > 0 ? 'I = V/(R_eq + r)' : 'I', value: mA(batteryCurrent(p)), unit: 'mA', precision: 3, level: 'explore', kind: 'live' },
       { id: 'Req', label: 'Resistencia equivalente', symbol: 'R_eq', value: Req, unit: 'Ω', precision: 1, level: 'explore', kind: 'live' },
-      { id: 'V1', label: 'Tensión en R₁', symbol: 'V₁', value: p.circuit === 'series' ? I1 * p.R1 : p.V, unit: 'V', precision: 3, level: 'explore', kind: 'live' },
-      { id: 'V2', label: 'Tensión en R₂', symbol: 'V₂', value: p.circuit === 'series' ? I2 * p.R2 : p.V, unit: 'V', precision: 3, level: 'explore', kind: 'live' },
+      { id: 'V1', label: 'Tensión en R₁', symbol: 'V₁', value: p.circuit === 'series' ? I1 * p.R1 : terminalVoltage(p), unit: 'V', precision: 3, level: 'explore', kind: 'live' },
+      { id: 'V2', label: 'Tensión en R₂', symbol: 'V₂', value: p.circuit === 'series' ? I2 * p.R2 : terminalVoltage(p), unit: 'V', precision: 3, level: 'explore', kind: 'live' },
       { id: 'I1', label: 'Corriente por R₁', symbol: 'I₁', value: mA(I1), unit: 'mA', precision: 3, level: 'learn', kind: 'live' },
       { id: 'I2', label: 'Corriente por R₂', symbol: 'I₂', value: mA(I2), unit: 'mA', precision: 3, level: 'learn', kind: 'live' },
-      { id: 'P', label: 'Potencia de la pila', symbol: 'P = VI', value: (p.V * p.V) / Req, unit: 'W', precision: 4, level: 'learn', kind: 'live' },
+      { id: 'P', label: 'Potencia de la pila', symbol: 'P = VI', value: p.V * batteryCurrent(p), unit: 'W', precision: 4, level: 'learn', kind: 'live' },
+      ...(p.r > 0 ? [
+        { id: 'Vt', label: 'Tensión en bornes de la pila', symbol: 'V − I·r', value: terminalVoltage(p), unit: 'V', precision: 4, level: 'explore', kind: 'live' } as Measurement,
+        { id: 'Pr', label: 'Potencia perdida dentro de la pila', symbol: 'I²r', value: batteryCurrent(p) ** 2 * p.r, unit: 'W', precision: 4, level: 'learn', kind: 'live' } as Measurement,
+        { id: 'Icc', label: 'Corriente de cortocircuito', symbol: 'V/r', value: mA(p.V / p.r), unit: 'mA', precision: 3, level: 'learn', kind: 'predicted' } as Measurement,
+      ] : []),
     ];
     return m;
   },
@@ -278,7 +316,8 @@ export const circuitModel: SimulationModel<CircuitParams, CircuitState> = {
       { title: 'Constante de tiempo', body: 'τ = RC marca el ritmo: en un tiempo τ el condensador llega al 63 % de la carga; en 5τ está prácticamente cargado.' },
     ],
     equations: [
-      { id: 'ohm', title: 'Ley de Ohm', tex: 'V = I\\,R', level: 'explore', live: (p, s) => (p.circuit === 'rc' ? null : `I = \\frac{${f(p.V, 1)}}{${f(equivalentResistance(p), 1)}} = ${f(mA(currents(p, s)[0] + (p.circuit === 'parallel' ? currents(p, s)[1] : 0)), 3)}\\,\\mathrm{mA}`) },
+      { id: 'ohm', title: 'Ley de Ohm', tex: 'V = I\\,R', level: 'explore', live: (p) => (p.circuit === 'rc' ? null : `I = \\frac{${f(p.V, 1)}}{${f(equivalentResistance(p), 1)}${p.r > 0 ? ` + ${f(p.r, 2)}` : ''}} = ${f(mA(batteryCurrent(p)), 3)}\\,\\mathrm{mA}`) },
+      { id: 'internal', title: 'Pila con resistencia interna', tex: 'I = \\frac{\\varepsilon}{R_{eq} + r},\\qquad V_{bornes} = \\varepsilon - I\\,r', level: 'learn', live: (p) => (p.r > 0 && p.circuit !== 'rc' ? `V_{bornes} = ${f(p.V, 2)} - ${f(batteryCurrent(p), 4)}\\cdot ${f(p.r, 2)} = ${f(terminalVoltage(p), 4)}\\,\\mathrm{V}` : null) },
       { id: 'series', title: 'Resistencias en serie', tex: 'R_{eq} = R_1 + R_2', level: 'explore' },
       { id: 'parallel', title: 'Resistencias en paralelo', tex: '\\frac{1}{R_{eq}} = \\frac{1}{R_1} + \\frac{1}{R_2}', level: 'explore' },
       { id: 'charge', title: 'Carga del condensador', tex: 'V_C(t) = V\\left(1 - e^{-t/RC}\\right)', level: 'explore', live: (p) => `\\tau = RC = ${f(p.R1, 0)}\\,\\Omega\\cdot ${f(p.C, 0)}\\,\\mu\\mathrm{F} = ${f(tau(p), 4)}\\,\\mathrm{s}` },

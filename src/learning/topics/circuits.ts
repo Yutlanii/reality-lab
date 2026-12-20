@@ -147,6 +147,49 @@ const problems: Problem[] = [
       return { how: `Se cargó el condensador durante ${formatNumber(t)} s: llegó al ${pct.toFixed(3)} % de la tensión de la pila.`, values: { t: Math.abs(pct - v.frac) < 1e-6 ? t : NaN } };
     },
   },
+  {
+    id: 'internal-resistance',
+    topic: 'circuits',
+    title: 'Pila real con resistencia interna',
+    summary: 'Corriente, tensión en bornes y potencia perdida dentro de la pila.',
+    statement: (v) => `Una pila de fuerza electromotriz ε = ${v.V} V y resistencia interna r = ${v.r} Ω alimenta una resistencia de ${v.R1} Ω. ¿Qué corriente circula, qué tensión hay en los bornes de la pila y qué potencia se pierde dentro de ella?`,
+    inputs: [
+      { ...V_IN, label: 'Fuerza electromotriz', symbol: '\\varepsilon' },
+      { key: 'r', label: 'Resistencia interna', symbol: 'r', unit: 'Ω', value: 2, min: 1e-6, max: 1e12, step: 0.1 },
+      { ...R1_IN, label: 'Resistencia externa', symbol: 'R', value: 10, min: 2e-6 },
+    ],
+    presets: [
+      { label: 'Pila AA nueva', values: { V: 1.5, r: 0.2, R1: 10 } },
+      { label: 'Pila de 9 V gastada', values: { V: 9, r: 30, R1: 100 } },
+      { label: 'Batería de coche arrancando', values: { V: 12.6, r: 0.02, R1: 0.1 } },
+    ],
+    solve: (v) => {
+      const I = v.V / (v.R1 + v.r);
+      const Vt = v.V - I * v.r;
+      const Pr = I * I * v.r;
+      const eta = v.R1 / (v.R1 + v.r);
+      return {
+        steps: [
+          { title: 'Ley de Ohm en todo el circuito', tex: String.raw`I = \frac{\varepsilon}{R + r} = \frac{${tn(v.V)}}{${tn(v.R1)} + ${tn(v.r)}} = ${tn(I)}\ \mathrm{A}`, note: 'La resistencia interna está en serie con la externa: la corriente atraviesa las dos.' },
+          { title: 'Tensión en bornes', tex: String.raw`V = \varepsilon - I r = ${tn(v.V)} - ${tn(I)}\cdot ${tn(v.r)} = ${tn(Vt)}\ \mathrm{V}`, note: 'Es lo que marcaría un voltímetro conectado a la pila mientras da corriente; sin carga marcaría ε.' },
+          { title: 'Potencia perdida dentro de la pila', tex: String.raw`P_r = I^2 r = ${tn(Pr)}\ \mathrm{W}`, note: 'Esta energía calienta la pila.' },
+          { title: 'Rendimiento', tex: String.raw`\eta = \frac{P_R}{P_{total}} = \frac{R}{R + r} = ${tn(eta * 100, 4)}\,\%` },
+        ],
+        results: [
+          { id: 'I', label: 'Corriente', symbol: 'I', value: mA(I), unit: 'mA' },
+          { id: 'Vt', label: 'Tensión en bornes', symbol: 'V', value: Vt, unit: 'V' },
+          { id: 'Pr', label: 'Potencia perdida en la pila', symbol: 'P_r', value: Pr, unit: 'W' },
+          { id: 'eta', label: 'Rendimiento', symbol: '\\eta', value: eta * 100, unit: '%' },
+        ],
+      };
+    },
+    sim: (v) => ({ circuit: 'series', V: v.V, r: v.r, R1: v.R1 / 2, R2: v.R1 / 2 }),
+    verify: (v) => {
+      const { s, p } = simulateTo({ circuit: 'series', V: v.V, r: v.r, R1: v.R1 / 2, R2: v.R1 / 2 }, 0.1);
+      const [I] = currents(p, s);
+      return { how: 'Se montó el circuito en el laboratorio (la resistencia externa como dos mitades en serie) y se midió la corriente y la tensión en las resistencias, que es la de los bornes de la pila.', values: { I: mA(I), Vt: I * (p.R1 + p.R2), Pr: I * I * p.r, eta: ((I * (p.R1 + p.R2)) / v.V) * 100 } };
+    },
+  },
 ];
 
 const course: Course = {

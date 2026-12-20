@@ -106,6 +106,10 @@ function Scene({ engine }: LabViewProps<InclineParams, InclineState>) {
         const fr = s.friction;
         if (Math.abs(fr) > 1e-9) vec(fr * c, fr * sn, cssVar('--sci-energy'), `fᵣ ${formatNumber(Math.abs(fr), 3)} N`);
         if (p.F !== 0) vec(p.F * c, p.F * sn, cssVar('--sci-velocity'), `F ${formatNumber(Math.abs(p.F), 3)} N`);
+        if (p.kAir > 0 && Math.abs(s.v) > 1e-9) {
+          const fa = -Math.sign(s.v) * p.kAir * s.v * s.v;
+          vec(fa * c, fa * sn, cssVar('--sci-reference'), `F_aire ${formatNumber(Math.abs(fa), 3)} N`, true);
+        }
       }
       if (p.showComponents) {
         const Wx = weightAlong(p), Wy = normalForce(p);

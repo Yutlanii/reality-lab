@@ -197,6 +197,12 @@ function Scene({ engine, experiment }: LabViewProps<ProjectileParams, Projectile
     dot(ctx, sx, sy, 7, cssVar('--text-1'), withAlpha(cssVar('--scene-bg'), 0.9));
 
     drawScaleBar(ctx, cam, 'm', 1, 'proyectil no a escala');
+    if (p.drag && p.wind !== 0) {
+      // Wind indicator (top right): arrow in the direction the air moves.
+      const wx = width - 24, wy = 28, len = 36 * Math.sign(p.wind);
+      arrow(ctx, wx - (len > 0 ? 36 : 0), wy, wx - (len > 0 ? 36 : 0) + Math.abs(len) * Math.sign(len), wy, cssVar('--sci-reference'), 2, 8);
+      tag(ctx, `viento ${formatNumber(Math.abs(p.wind), 3)} m/s ${p.wind > 0 ? 'a favor' : 'en contra'}`, wx - 46, wy + 4, cssVar('--sci-reference'), 'right');
+    }
 
     // Hover readout
     if (hover) tag(ctx, `x ${formatNumber(hover.x, 4)} m · y ${formatNumber(hover.y, 4)} m`, width - 12, height - 18, cssVar('--text-2'), 'right');

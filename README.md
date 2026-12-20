@@ -8,22 +8,22 @@
 
 Tres formas de usarlo:
 
-- **Resolver**: 43 problemas tipo en 14 temas. Eliges uno (tiro parabólico, plano inclinado, circuitos, lentes, efecto fotoeléctrico…), escribes los datos de tu enunciado y obtienes la solución paso a paso (fórmula → sustitución → resultado con unidades). Después la **compruebas con una simulación numérica real**, la ves en movimiento o la abres en el laboratorio con esos mismos datos.
+- **Resolver**: 50 problemas tipo en 14 temas, también con rozamiento y resistencia del aire. Eliges uno (tiro parabólico, plano inclinado, circuitos, lentes, efecto fotoeléctrico…), escribes los datos de tu enunciado y obtienes la solución paso a paso (fórmula → sustitución → resultado con unidades). Después la **compruebas con una simulación numérica real**, la ves en movimiento o la abres en el laboratorio con esos mismos datos.
 - **Academia**: 14 cursos y 33 lecciones cortas. En cada una lees lo esencial, **predices** un resultado, lo **mides** en la simulación, haces un pequeño reto que se comprueba solo y respondes una pregunta.
-- **Laboratorio** (2D y 3D): 14 laboratorios agrupados por áreas, con 59 retos, gráficas, mediciones, teoría y comparación de lanzamientos.
+- **Laboratorio** (2D y 3D): 14 laboratorios agrupados por áreas (7 con vista 3D), con 62 retos, gráficas, mediciones, teoría y comparación de lanzamientos. Efectos realistas opcionales: viento y aire más fino en altura, resistencia del aire en rampas y péndulos, rozamiento de rodadura en choques, rozamiento seco en muelles y resistencia interna de las pilas.
 
 Todo resultado sale de las ecuaciones físicas y de métodos numéricos documentados y probados: no hay animaciones pregrabadas ni IA calculando física. Las pruebas comprueban que **cada solución del Resolver coincide con la simulación** y que **cada predicción de la Academia coincide con lo que mide el motor**.
 
 | Laboratorio | Modelo | Método numérico | Vista |
 |---|---|---|---|
-| **Tiro parabólico** | g configurable (Tierra, Luna, Marte, personalizado) y arrastre cuadrático opcional | RK4 + localización de eventos (ápice, impacto) | 2D y 3D |
+| **Tiro parabólico** | g configurable (Tierra, Luna, Marte, personalizado), arrastre cuadrático, viento y atmósfera exponencial opcionales | RK4 + localización de eventos (ápice, impacto) | 2D y 3D |
 | **Gravedad y órbitas** | Dos cuerpos (central fijo): órbitas circulares, elípticas, de escape, colisiones | Velocity Verlet (simpléctico) · RK4 · Euler | 2D y 3D |
-| **Péndulo** | No lineal, con amortiguamiento y forzamiento | RK4; periodo exacto por media aritmético-geométrica | 2D |
+| **Péndulo** | No lineal, con amortiguamiento, resistencia del aire y forzamiento | RK4; periodo exacto por media aritmético-geométrica | 2D y 3D |
 | **Campo eléctrico** | Cargas puntuales: campo, potencial, líneas, equipotenciales, sondas, carga de prueba | Coulomb exacto, líneas por RK4, *marching squares* | 2D |
-| **Plano inclinado** | Leyes de Newton con rozamiento estático y dinámico, fuerza aplicada, diagrama de cuerpo libre | Solución exacta por tramos, eventos analíticos | 2D |
-| **Muelle y MAS** | Oscilador masa-muelle horizontal o vertical, amortiguado y forzado | RK4 (≥ 2000 pasos por periodo) | 2D |
-| **Choques y momento** | Dos carros en 1D con coeficiente de restitución | Exacto: instante del choque analítico | 2D |
-| **Circuitos eléctricos** | Ley de Ohm (serie, paralelo) y carga/descarga RC | Solución exponencial exacta | 2D |
+| **Plano inclinado** | Leyes de Newton con rozamiento estático y dinámico, fuerza aplicada, resistencia del aire, diagrama de cuerpo libre | Solución exacta por tramos; RK4 con aire | 2D y 3D |
+| **Muelle y MAS** | Oscilador masa-muelle horizontal o vertical, amortiguado, forzado y con rozamiento seco | RK4 (≥ 2000 pasos por periodo), paradas localizadas | 2D y 3D |
+| **Choques y momento** | Dos carros en 1D con coeficiente de restitución y rozamiento de rodadura | Exacto: instante del choque analítico | 2D y 3D |
+| **Circuitos eléctricos** | Ley de Ohm (serie, paralelo), carga/descarga RC y resistencia interna de la pila | Solución exponencial exacta | 2D |
 | **Campo magnético** | Fuerza de Lorentz: ciclotrón, hélice, selector de velocidades, deriva E×B | Método de Boris (periodo y deriva exactos) | 2D y 3D |
 | **Ondas en una cuerda** | Pulsos, reflexión, superposición, ondas estacionarias y armónicos | Salto de rana con Courant 1 (sin dispersión) | 2D |
 | **Óptica geométrica** | Ley de Snell, reflexión total, lentes y espejos | Trazado de rayos | 2D |

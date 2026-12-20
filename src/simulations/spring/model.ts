@@ -3,8 +3,10 @@ import { texNumber, formatNumber } from '../../utilities/format';
  * Mass–spring oscillator: simple harmonic motion with optional viscous damping
  * and a sinusoidal driving force.
  *
- *   m x'' = −k x − b x' + F₀ cos(ω_d t)
+ *   m x'' = −k x − b x' + F₀ cos(ω_d t)  [− μ m g sign(x') on a horizontal floor]
  *
+ * Dry (Coulomb) friction with the floor is optional: the block stops for good when,
+ * at rest, the other forces do not exceed μmg.
  * x is the displacement from equilibrium (for a vertical spring the static
  * stretch mg/k is absorbed in the equilibrium position, so the same equation holds).
  */
@@ -24,12 +26,13 @@ export interface SpringParams {
   g: number; // m/s² (vertical spring: static stretch)
   F0: number; // N, driving amplitude
   wd: number; // rad/s, driving angular frequency
+  mu: number; // dry friction with the floor (horizontal mounting)
   showVelocity: boolean;
   showForce: boolean;
 }
 
 const defaults: SpringParams = {
-  k: 20, m: 1, x0: 0.3, v0: 0, b: 0, orientation: 'horizontal', g: 9.81, F0: 0, wd: 4, showVelocity: true, showForce: true,
+  k: 20, m: 1, x0: 0.3, v0: 0, b: 0, orientation: 'horizontal', g: 9.81, F0: 0, wd: 4, mu: 0, showVelocity: true, showForce: true,
 };
 
 const params: ParamSpec[] = [
@@ -39,10 +42,11 @@ const params: ParamSpec[] = [
   { kind: 'number', key: 'v0', label: 'Velocidad inicial', symbol: 'v₀', unit: 'm/s', min: -10, max: 10, limits: [-1e5, 1e5], step: 0.05, precision: 2, group: 'start', level: 'learn' },
   {
     kind: 'select', key: 'orientation', label: 'Montaje', group: 'system', level: 'explore',
-    options: [{ value: 'horizontal', label: 'Horizontal (sin rozamiento con el suelo)' }, { value: 'vertical', label: 'Vertical (colgando)' }],
+    options: [{ value: 'horizontal', label: 'Horizontal (sobre el suelo)' }, { value: 'vertical', label: 'Vertical (colgando)' }],
   },
   { kind: 'number', key: 'b', label: 'Amortiguamiento', symbol: 'b', unit: 'kg/s', min: 0, max: 40, limits: [0, 1e4], step: 0.05, precision: 2, group: 'damping', level: 'learn', description: 'Fuerza viscosa −b·v (rozamiento con el aire o un líquido).' },
-  { kind: 'number', key: 'g', label: 'Gravedad', symbol: 'g', unit: 'm/s²', min: 0.1, max: 30, limits: [0.01, 1e4], step: 0.01, precision: 2, group: 'system', level: 'advanced', description: 'Solo cambia el estiramiento de equilibrio del muelle vertical, no el periodo.' },
+  { kind: 'number', key: 'mu', label: 'Rozamiento con el suelo', symbol: 'μ', min: 0, max: 0.5, limits: [0, 100], step: 0.005, precision: 3, group: 'damping', level: 'learn', description: 'Rozamiento seco (de Coulomb) con el suelo, fuerza μmg opuesta al movimiento: la amplitud baja 4μmg/k en cada oscilación y el bloque acaba parándose. Mismo μ para arrancar y para deslizar.' },
+  { kind: 'number', key: 'g', label: 'Gravedad', symbol: 'g', unit: 'm/s²', min: 0.1, max: 30, limits: [0.01, 1e4], step: 0.01, precision: 2, group: 'system', level: 'advanced', description: 'Estiramiento de equilibrio del muelle vertical y peso que aprieta el bloque contra el suelo (rozamiento). No cambia el periodo.' },
   { kind: 'number', key: 'F0', label: 'Fuerza externa: amplitud', symbol: 'F₀', unit: 'N', min: 0, max: 50, limits: [0, 1e9], step: 0.1, precision: 1, group: 'drive', level: 'advanced' },
   { kind: 'number', key: 'wd', label: 'Fuerza externa: frecuencia angular', symbol: 'ω_d', unit: 'rad/s', min: 0.1, max: 60, limits: [1e-3, 1e5], step: 0.01, precision: 2, group: 'drive', level: 'advanced' },
   { kind: 'boolean', key: 'showVelocity', label: 'Vector velocidad', group: 'display', level: 'explore', resets: false },
@@ -60,6 +64,12 @@ export interface SpringState {
   maxAbsX: number;
   maxAbsV: number;
   maxDrift: number;
+  /** Held by static friction (dry friction only). */
+  stuck: boolean;
+  /** Positions where the block momentarily stopped (turning points, dry friction only). */
+  turns: number[];
+  /** Energy dissipated by dry friction (J). */
+  Wfr: number;
 }
 
 export const omega0 = (p: SpringParams): number => Math.sqrt(p.k / p.m);
@@ -81,16 +91,26 @@ export function drivenAmplitude(p: SpringParams): number {
 }
 export const energy = (p: SpringParams, x: number, v: number): number => 0.5 * p.m * v * v + 0.5 * p.k * x * x;
 
-export function derivative(p: SpringParams) {
+/** Does the dry friction apply (horizontal mounting with μ > 0)? */
+export const hasDryFriction = (p: SpringParams): boolean => p.mu > 0 && p.orientation === 'horizontal';
+/** Half-width of the dead zone: the block stays stopped wherever |x| ≤ μmg/k (no driving force). */
+export const deadZone = (p: SpringParams): number => (hasDryFriction(p) ? (p.mu * p.m * p.g) / p.k : 0);
+
+/** Derivative; `dir` is the sign of the velocity used for the dry friction (0: none). */
+export function derivative(p: SpringParams, dir = 0) {
+  const fr = dir !== 0 && hasDryFriction(p) ? -dir * p.mu * p.m * p.g : 0;
   return (t: number, y: Float64Array, out: Float64Array): void => {
     const drive = p.F0 > 0 ? p.F0 * Math.cos(p.wd * t) : 0;
     out[0] = y[1]!;
-    out[1] = (-p.k * y[0]! - p.b * y[1]! + drive) / p.m;
+    out[1] = (-p.k * y[0]! - p.b * y[1]! + drive + fr) / p.m;
   };
 }
 
+/** Force other than friction acting on the block at rest (N). */
+const restForce = (p: SpringParams, t: number, x: number) => -p.k * x + (p.F0 > 0 ? p.F0 * Math.cos(p.wd * t) : 0);
+
 export function createState(p: SpringParams): SpringState {
-  return { t: 0, y: Float64Array.of(p.x0, p.v0), E0: energy(p, p.x0, p.v0), crossTimes: [], maxAbsX: Math.abs(p.x0), maxAbsV: Math.abs(p.v0), maxDrift: 0 };
+  return { t: 0, y: Float64Array.of(p.x0, p.v0), E0: energy(p, p.x0, p.v0), crossTimes: [], maxAbsX: Math.abs(p.x0), maxAbsV: Math.abs(p.v0), maxDrift: 0, stuck: false, turns: [], Wfr: 0 };
 }
 
 /** Shortest oscillation time (s): the natural period or the driving period. */
@@ -118,7 +138,63 @@ const prev = new Float64Array(2);
 const k0 = new Float64Array(2);
 const k1 = new Float64Array(2);
 
+const save = new Float64Array(2);
+
+/** Step with dry friction: the direction of the friction is fixed within each piece; v = 0 events end a piece. */
+function stepDry(s: SpringState, p: SpringParams, dt: number): void {
+  const fmax = p.mu * p.m * p.g;
+  let left = dt;
+  for (let guard = 0; guard < 8 && left > 1e-15 * dt; guard++) {
+    if (s.stuck || s.y[1] === 0) {
+      const F = restForce(p, s.t, s.y[0]!);
+      if (Math.abs(F) <= fmax) {
+        // Static friction holds. Without a driving force it holds forever.
+        s.stuck = true;
+        s.y[1] = 0;
+        s.t += left;
+        return;
+      }
+      s.stuck = false;
+    }
+    const dir = s.y[1] !== 0 ? Math.sign(s.y[1]!) : Math.sign(restForce(p, s.t, s.y[0]!));
+    const f = derivative(p, dir);
+    save.set(s.y);
+    const t0 = s.t;
+    f(t0, save, k0);
+    rk.step(f, t0, s.y, left);
+    f(t0 + left, s.y, k1);
+    if (save[1] !== 0 && Math.sign(s.y[1]!) !== dir) {
+      // The block stops within this piece: locate v = 0 and redo the piece up to it.
+      const frac = Math.min(1, Math.max(0, hermiteCrossing(save[1]!, k0[1]!, s.y[1]!, k1[1]!, left, 0)));
+      const h = left * frac;
+      s.y.set(save);
+      if (h > 0) rk.step(f, t0, s.y, h);
+      s.Wfr += fmax * Math.abs(s.y[0]! - save[0]!);
+      s.y[1] = 0;
+      s.t = t0 + h;
+      left -= h;
+      s.turns.push(s.y[0]!);
+      if (s.turns.length > 200) s.turns.splice(0, s.turns.length - 200);
+      continue;
+    }
+    s.Wfr += fmax * Math.abs(s.y[0]! - save[0]!);
+    s.t = t0 + left;
+    left = 0;
+  }
+}
+
 export function step(s: SpringState, p: SpringParams, dt: number): void {
+  if (hasDryFriction(p)) {
+    const x0 = s.y[0]!, t0 = s.t;
+    stepDry(s, p, dt);
+    if (x0 < 0 && s.y[0]! >= 0) {
+      s.crossTimes.push(t0 + (dt * -x0) / (s.y[0]! - x0 || 1));
+      if (s.crossTimes.length > 64) s.crossTimes.splice(0, s.crossTimes.length - 64);
+    }
+    s.maxAbsX = Math.max(s.maxAbsX, Math.abs(s.y[0]!));
+    s.maxAbsV = Math.max(s.maxAbsV, Math.abs(s.y[1]!));
+    return;
+  }
   const f = derivative(p);
   prev.set(s.y);
   const t0 = s.t;
@@ -239,6 +315,22 @@ const experiments: GuidedExperiment<SpringParams, SpringState>[] = [
       return { done: false, progress: ctx.state.t <= 0.5 && Math.abs(r - 1) <= 0.05 ? 'Ejecuta para verlo.' : `b es ${(r * 100).toFixed(0)} % del crítico.` };
     },
   },
+  {
+    id: 'dry-friction',
+    title: 'Rozamiento seco: la amplitud baja en línea recta',
+    objective: 'Pon el muelle sobre un suelo con rozamiento y déjalo oscilar hasta que se pare. ¿Cuánto baja la amplitud en cada oscilación?',
+    setup: { k: 20, m: 1, x0: 0.4, v0: 0, b: 0, F0: 0, orientation: 'horizontal', mu: 0 },
+    instructions: ['Sube el rozamiento con el suelo μ (por ejemplo a 0.05).', 'Reproduce hasta que el bloque se quede quieto.', 'Compara en Datos los puntos de parada: ¿bajan siempre lo mismo?'],
+    hints: ['Con rozamiento seco la fuerza de rozamiento vale siempre μmg, vaya rápido o despacio.', 'Cada media oscilación la amplitud baja 2μmg/k.'],
+    explanation: 'El rozamiento seco resta la misma energía en cada tramo, así que cada punto de parada es 2μmg/k menor que el anterior (4μmg/k por oscilación): la amplitud decae en línea recta, no exponencialmente como con un amortiguador. El periodo no cambia, y el bloque se queda quieto en cuanto el muelle ya no vence al rozamiento estático (|x| ≤ μmg/k), casi nunca en el equilibrio.',
+    scoreLabel: 'Paradas momentáneas',
+    check: (ctx) => {
+      const p = ctx.params, s = ctx.state;
+      if (p.orientation !== 'horizontal' || !(p.mu > 0)) return { done: false, progress: 'Pon el muelle horizontal con rozamiento μ > 0.' };
+      if (s.stuck && s.turns.length >= 2) return { done: true, score: s.turns.length };
+      return { done: false, progress: s.turns.length ? `${s.turns.length} paradas por ahora; espera a que se quede quieto.` : 'Reproduce hasta que se pare.' };
+    },
+  },
 ];
 
 /* ------------------------------------------------------------------ model */
@@ -268,22 +360,23 @@ export const springModel: SimulationModel<SpringParams, SpringState> = {
   params,
   defaults,
   presets: [
-    { id: 'soft', label: 'Muelle blando', description: 'k = 5 N/m.', params: { k: 5, b: 0, F0: 0 } },
-    { id: 'stiff', label: 'Muelle rígido', description: 'k = 200 N/m.', params: { k: 200, x0: 0.1, b: 0, F0: 0 } },
-    { id: 'vertical', label: 'Colgando', description: 'Muelle vertical: el equilibrio baja mg/k.', params: { orientation: 'vertical', b: 0, F0: 0 } },
-    { id: 'damped', label: 'Amortiguado', description: 'b = 1.5 kg/s.', params: { b: 1.5, F0: 0 } },
-    { id: 'resonance', label: 'Resonancia', description: 'Fuerza externa a la frecuencia natural.', params: { k: 20, m: 0.5, x0: 0, v0: 0, b: 0.4, F0: 1, wd: 6.32 } },
+    { id: 'soft', label: 'Muelle blando', description: 'k = 5 N/m.', params: { k: 5, b: 0, F0: 0, mu: 0 } },
+    { id: 'stiff', label: 'Muelle rígido', description: 'k = 200 N/m.', params: { k: 200, x0: 0.1, b: 0, F0: 0, mu: 0 } },
+    { id: 'vertical', label: 'Colgando', description: 'Muelle vertical: el equilibrio baja mg/k.', params: { orientation: 'vertical', b: 0, F0: 0, mu: 0 } },
+    { id: 'damped', label: 'Amortiguado', description: 'b = 1.5 kg/s.', params: { b: 1.5, F0: 0, mu: 0 } },
+    { id: 'floor', label: 'Sobre el suelo', description: 'Rozamiento seco μ = 0.05: la amplitud baja igual en cada vuelta y se para.', params: { orientation: 'horizontal', k: 20, m: 1, x0: 0.4, v0: 0, b: 0, F0: 0, mu: 0.05 } },
+    { id: 'resonance', label: 'Resonancia', description: 'Fuerza externa a la frecuencia natural.', params: { k: 20, m: 0.5, x0: 0, v0: 0, b: 0.4, F0: 1, wd: 6.32, mu: 0 } },
   ],
   validate: (raw) => validateScalars<SpringParams>(raw, params, defaults),
-  inactiveParams: (p) => (p.orientation === 'horizontal' ? ['g'] : []),
+  inactiveParams: (p) => (p.orientation === 'horizontal' ? (p.mu > 0 ? [] : ['g']) : ['mu']),
   createState,
-  cloneState: (s) => ({ ...s, y: s.y.slice(), crossTimes: s.crossTimes.slice() }),
+  cloneState: (s) => ({ ...s, y: s.y.slice(), crossTimes: s.crossTimes.slice(), turns: s.turns.slice() }),
   step,
   dt: springDt,
   stepQuantum: (p) => Math.max(springDt(p), 0.02 * springSpeed(p)),
   defaultSpeed: springSpeed,
   time: (s) => s.t,
-  status: () => ({ finished: false }),
+  status: (s, p) => (hasDryFriction(p) && s.stuck && p.F0 === 0 ? { finished: true, outcome: `El rozamiento lo para en x = ${formatNumber(s.y[0]!)} m tras ${s.turns.length} medias oscilaciones` } : { finished: false }),
   measurements(s, p) {
     const x = s.y[0]!, v = s.y[1]!;
     const out = new Float64Array(2);
@@ -306,6 +399,12 @@ export const springModel: SimulationModel<SpringParams, SpringState> = {
       { id: 'w0', label: 'Frecuencia angular natural', symbol: 'ω₀', value: omega0(p), unit: 'rad/s', precision: 3, level: 'learn', kind: 'predicted' },
       { id: 'bc', label: 'Amortiguamiento crítico', symbol: 'b_c = 2√(km)', value: criticalDamping(p), unit: 'kg/s', precision: 3, level: 'learn', kind: 'predicted' },
       { id: 'stretch', label: 'Estiramiento en equilibrio', symbol: 'mg/k', value: p.orientation === 'vertical' ? staticStretch(p) : null, unit: 'm', precision: 3, level: 'learn', kind: 'predicted', note: p.orientation === 'horizontal' ? 'Solo en vertical' : undefined },
+      ...(hasDryFriction(p) ? [
+        { id: 'dA', label: 'Pérdida de amplitud por oscilación', symbol: '4μmg/k', value: 4 * deadZone(p), unit: 'm', precision: 4, level: 'explore', kind: 'predicted' } as Measurement,
+        { id: 'zone', label: 'Zona donde se queda parado', symbol: '|x| ≤ μmg/k', value: deadZone(p), unit: 'm', precision: 4, level: 'learn', kind: 'predicted' } as Measurement,
+        { id: 'turnA', label: 'Último punto de retorno', symbol: 'x_ret', value: s.turns.length ? s.turns[s.turns.length - 1]! : null, unit: 'm', precision: 4, level: 'learn', kind: 'result', note: s.turns.length ? `${s.turns.length} paradas momentáneas` : undefined } as Measurement,
+        { id: 'Wfr', label: 'Energía disipada por rozamiento', symbol: 'W_r', value: s.Wfr, unit: 'J', precision: 4, level: 'learn', kind: 'live' } as Measurement,
+      ] : []),
       { id: 'Ad', label: 'Amplitud estacionaria forzada', symbol: 'A_d', value: p.F0 > 0 ? drivenAmplitude(p) : null, unit: 'm', precision: 4, level: 'advanced', kind: 'predicted' },
     ];
     return m;
@@ -328,7 +427,8 @@ export const springModel: SimulationModel<SpringParams, SpringState> = {
   defaultCharts: ['x', 'energy'],
   diagnostics(s, p) {
     const out: Diagnostic[] = [{ id: 'dt', level: 'info', message: `RK4 con Δt = ${formatNumber(springDt(p) * 1000)} ms (${Math.round(period(p) / springDt(p))} pasos por periodo).` }];
-    if (p.b === 0 && p.F0 === 0 && s.E0 > 0) {
+    if (hasDryFriction(p)) out.push({ id: 'dry', level: 'info', message: 'Rozamiento seco: en cada tramo el rozamiento tiene sentido fijo; los instantes en que v = 0 se localizan con interpolación de Hermite y allí se comprueba si el rozamiento estático lo sujeta.' });
+    else if (p.b === 0 && p.F0 === 0 && s.E0 > 0) {
       const drift = Math.abs(energy(p, s.y[0]!, s.y[1]!) - s.E0) / s.E0;
       out.push({ id: 'drift', level: drift > 1e-6 ? 'warning' : 'info', message: `Conservación de la energía: |ΔE/E₀| = ${drift.toExponential(2)}.` });
     }

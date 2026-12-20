@@ -1,6 +1,6 @@
 /** Collisions and momentum: Resolver problems and the Academia course. */
 import type { AnyModel } from '../../simulations/core/types';
-import { collisionModel, type CollisionParams, type CollisionState } from '../../simulations/collisions/model';
+import { CART, collisionModel, G_TRACK as G, type CollisionParams, type CollisionState } from '../../simulations/collisions/model';
 import { runModel, tn, type Problem, type ProblemInput, type V } from '../problem-kit';
 import { fromExperiment, type Course } from '../course-kit';
 import type { TopicModule } from './index';
@@ -119,6 +119,53 @@ const problems: Problem[] = [
       if (!i) return null;
       const J = v.m2 * (i.w2 - i.u2);
       return { how: 'Se simuló el choque y se midió el cambio de momento del carro 2.', values: { J, F: J / v.dt } };
+    },
+  },
+  {
+    id: 'collision-friction',
+    topic: 'collisions',
+    title: 'Choque y frenado posterior con rozamiento',
+    summary: 'Quedan unidos (momento) y luego el rozamiento los para (energía).',
+    statement: (v) => `Un bloque de ${v.m1} kg que desliza a ${v.v1} m/s choca con otro de ${v.m2} kg en reposo y quedan unidos. El coeficiente de rozamiento con el suelo es μ = ${v.mu} (g = 9.81 m/s²). ¿A qué velocidad salen justo después del choque y qué distancia recorren juntos hasta pararse?`,
+    inputs: [
+      { key: 'm1', label: 'Masa del bloque que llega', symbol: 'm_1', unit: 'kg', value: 2, min: 1e-6, max: 1e9, step: 0.1 },
+      { key: 'v1', label: 'Su velocidad', symbol: 'v_1', unit: 'm/s', value: 4, min: 1e-3, max: 1e5, step: 0.1 },
+      { key: 'm2', label: 'Masa del bloque en reposo', symbol: 'm_2', unit: 'kg', value: 3, min: 1e-6, max: 1e9, step: 0.1 },
+      { key: 'mu', label: 'Rozamiento con el suelo', symbol: '\\mu', unit: '', value: 0.2, min: 1e-4, max: 100, step: 0.01 },
+    ],
+    presets: [
+      { label: 'Bala y bloque', values: { m1: 0.01, v1: 400, m2: 2, mu: 0.4 } },
+      { label: 'Coches que se enganchan', values: { m1: 1200, v1: 15, m2: 900, mu: 0.7 } },
+      { label: 'Discos de hockey', values: { m1: 0.17, v1: 8, m2: 0.17, mu: 0.05 } },
+    ],
+    solve: (v) => {
+      const P = v.m1 * v.v1, M = v.m1 + v.m2;
+      const w = P / M;
+      const a = v.mu * G;
+      const d = (w * w) / (2 * a);
+      const Kloss = 0.5 * v.m1 * v.v1 * v.v1 - 0.5 * M * w * w;
+      return {
+        steps: [
+          { title: '1) Choque: se conserva el momento', tex: String.raw`m_1 v_1 = (m_1 + m_2)\,v' \;\Rightarrow\; v' = \frac{${tn(v.m1)}\cdot ${tn(v.v1)}}{${tn(M)}} = ${tn(w)}\ \mathrm{m/s}`, note: 'El choque dura muy poco: durante él el rozamiento apenas actúa y el momento se conserva.' },
+          { title: 'Energía perdida en el choque', tex: String.raw`\Delta K = \tfrac12 m_1 v_1^2 - \tfrac12 (m_1+m_2) v'^2 = ${tn(Kloss)}\ \mathrm{J}`, note: 'Al quedar unidos es un choque perfectamente inelástico.' },
+          { title: '2) Frenado: el rozamiento gasta la energía cinética', tex: String.raw`\tfrac12 (m_1+m_2) v'^2 = \mu (m_1+m_2) g\, d \;\Rightarrow\; d = \frac{v'^2}{2\mu g} = \frac{${tn(w)}^2}{2\cdot ${tn(v.mu)}\cdot 9.81} = ${tn(d)}\ \mathrm{m}` },
+        ],
+        results: [
+          { id: 'w', label: 'Velocidad tras el choque', symbol: "v'", value: w, unit: 'm/s' },
+          { id: 'd', label: 'Distancia hasta pararse', symbol: 'd', value: d, unit: 'm' },
+          { id: 'Kloss', label: 'Energía perdida en el choque', symbol: '\\Delta K', value: Kloss, unit: 'J' },
+        ],
+      };
+    },
+    sim: (v) => ({ m1: v.m1, v1: v.v1, m2: v.m2, v2: 0, e: 0, mu: v.mu, x1: 1, x2: 1 + CART + 1e-9 }),
+    verify: (v) => {
+      // Friction steps are exact pieces, so frames may be long: about 2000 of them until it stops.
+      const { params: p } = collisionModel.validate({ ...collisionModel.defaults, m1: v.m1, v1: v.v1, m2: v.m2, v2: 0, e: 0, mu: v.mu, x1: 1, x2: 1 + CART + 1e-9 });
+      const st = collisionModel.createState(p);
+      const dt = Math.max(collisionModel.dt(p), v.v1 / (v.mu * G) / 2000);
+      for (let i = 0; i < 100_000 && !st.finished; i++) collisionModel.step(st, p, dt);
+      if (!st.impact || !st.finished) return null;
+      return { how: 'Se hicieron chocar los dos bloques en la pista con rozamiento (e = 0) y se midió su velocidad tras el choque y cuánto avanzaron hasta pararse.', values: { w: st.impact.w2, d: st.x2 - st.impact.x2 } };
     },
   },
 ];

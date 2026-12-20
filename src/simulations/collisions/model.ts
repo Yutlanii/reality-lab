@@ -1,9 +1,10 @@
 import { formatNumber, texNumber } from '../../utilities/format';
 /**
- * One-dimensional collision of two carts on a frictionless track.
+ * One-dimensional collision of two carts on a track, optionally with rolling friction.
  *
- * Between collisions the carts move at constant velocity, so positions are
- * advanced exactly; the contact instant is computed analytically and the
+ * Between collisions each cart moves with constant velocity (or constant deceleration
+ * μ_r·g until it stops), so positions are advanced exactly; the contact instant is
+ * computed analytically (a quadratic in each interval) and the
  * velocities after the impact follow from conservation of momentum and the
  * coefficient of restitution e (e = 1 elastic, e = 0 perfectly inelastic).
  */
@@ -14,6 +15,8 @@ export interface CollisionParams {
   m1: number; v1: number; x1: number;
   m2: number; v2: number; x2: number;
   e: number;
+  /** Rolling friction coefficient between carts and track (0 = ideal track). */
+  mu: number;
   showMomentum: boolean;
   showVelocity: boolean;
 }
@@ -21,8 +24,10 @@ export interface CollisionParams {
 /** Physical length of each cart (m) and of the track. */
 export const CART = 0.8;
 export const TRACK = 12;
+/** Gravity used for the rolling friction (m/s²). */
+export const G_TRACK = 9.81;
 
-const defaults: CollisionParams = { m1: 2, v1: 3, x1: 2, m2: 1, v2: 0, x2: 7, e: 1, showMomentum: true, showVelocity: true };
+const defaults: CollisionParams = { m1: 2, v1: 3, x1: 2, m2: 1, v2: 0, x2: 7, e: 1, mu: 0, showMomentum: true, showVelocity: true };
 
 const params: ParamSpec[] = [
   { kind: 'number', key: 'm1', label: 'Masa del carro 1', symbol: 'm₁', unit: 'kg', min: 0.1, max: 20, limits: [1e-6, 1e9], step: 0.1, precision: 1, group: 'cart1', level: 'explore' },
@@ -30,6 +35,7 @@ const params: ParamSpec[] = [
   { kind: 'number', key: 'm2', label: 'Masa del carro 2', symbol: 'm₂', unit: 'kg', min: 0.1, max: 20, limits: [1e-6, 1e9], step: 0.1, precision: 1, group: 'cart2', level: 'explore' },
   { kind: 'number', key: 'v2', label: 'Velocidad del carro 2', symbol: 'v₂', unit: 'm/s', min: -10, max: 10, limits: [-1e5, 1e5], step: 0.1, precision: 1, group: 'cart2', level: 'explore' },
   { kind: 'number', key: 'e', label: 'Coeficiente de restitución', symbol: 'e', min: 0, max: 1, step: 0.01, precision: 2, group: 'impact', level: 'explore', description: '1: choque elástico (rebotan sin perder energía). 0: perfectamente inelástico (quedan unidos).' },
+  { kind: 'number', key: 'mu', label: 'Rozamiento con la pista', symbol: 'μ_r', min: 0, max: 0.5, limits: [0, 100], step: 0.005, precision: 3, group: 'impact', level: 'learn', description: 'Rozamiento de rodadura: cada carro frena con a = μ_r·g hasta pararse (ruedas de un carrito ≈ 0.01; un bloque deslizando sobre madera ≈ 0.3). 0 = pista ideal.' },
   { kind: 'number', key: 'x1', label: 'Posición inicial del carro 1', symbol: 'x₁', unit: 'm', min: 0.5, max: 11.5, step: 0.1, precision: 1, group: 'cart1', level: 'advanced' },
   { kind: 'number', key: 'x2', label: 'Posición inicial del carro 2', symbol: 'x₂', unit: 'm', min: 0.5, max: 11.5, step: 0.1, precision: 1, group: 'cart2', level: 'advanced' },
   { kind: 'boolean', key: 'showMomentum', label: 'Barras de momento', group: 'display', level: 'explore', resets: false },
@@ -38,7 +44,7 @@ const params: ParamSpec[] = [
 
 /* ------------------------------------------------------------------ physics */
 
-export interface CollisionOutcome { t: number; x: number; u1: number; u2: number; w1: number; w2: number }
+export interface CollisionOutcome { t: number; x: number; u1: number; u2: number; w1: number; w2: number; /** Positions of the carts at the impact. */ x1: number; x2: number }
 
 export interface CollisionState {
   t: number;
@@ -49,6 +55,8 @@ export interface CollisionState {
   /** Number of impacts (> 1 only with e = 0 resting contact; kept for safety). */
   impacts: number;
   finished: boolean;
+  /** Energy dissipated by friction with the track (J). */
+  Wr: number;
 }
 
 /** Velocities after a 1D impact with restitution e. */
@@ -61,7 +69,7 @@ export const momentum = (p: CollisionParams, v1: number, v2: number): number => 
 export const kinetic = (p: CollisionParams, v1: number, v2: number): number => 0.5 * p.m1 * v1 * v1 + 0.5 * p.m2 * v2 * v2;
 
 export function createState(p: CollisionParams): CollisionState {
-  return { t: 0, x1: p.x1, x2: p.x2, v1: p.v1, v2: p.v2, impact: null, impacts: 0, finished: false };
+  return { t: 0, x1: p.x1, x2: p.x2, v1: p.v1, v2: p.v2, impact: null, impacts: 0, finished: false, Wr: 0 };
 }
 
 /** Will the carts meet (given their order on the track)? */
@@ -75,12 +83,72 @@ function approaching(s: CollisionState): boolean {
  */
 export function collisionSpeed(p: CollisionParams): number {
   const v = Math.max(Math.abs(p.v1), Math.abs(p.v2));
-  const tau = v > 0 ? TRACK / v : 4;
+  let tau = v > 0 ? TRACK / v : 4;
+  // With friction the carts may stop much sooner than they cross the track.
+  if (p.mu > 0 && v > 0) tau = Math.min(tau, Math.max(v / (p.mu * G_TRACK), 1e-9));
   return tau > 30 ? tau / 30 : tau < 0.5 ? tau / 0.5 : 1;
+}
+
+/** Earliest t in (0, h] with c0 + c1 t + c2 t² = 0, or null. */
+function firstRoot(c0: number, c1: number, c2: number, h: number): number | null {
+  const roots: number[] = [];
+  if (Math.abs(c2) < 1e-300) { if (c1 !== 0) roots.push(-c0 / c1); }
+  else {
+    const disc = c1 * c1 - 4 * c2 * c0;
+    if (disc >= 0) { const r = Math.sqrt(disc); const q = -0.5 * (c1 + Math.sign(c1 || 1) * r); roots.push(q / c2); if (q !== 0) roots.push(c0 / q); }
+  }
+  let best: number | null = null;
+  for (const t of roots) if (t >= 0 && t <= h && (best === null || t < best)) best = t;
+  return best;
+}
+
+/** Step with rolling friction: piecewise-constant decelerations, exact positions and contact time. */
+function stepWithFriction(s: CollisionState, p: CollisionParams, dt: number): void {
+  const a = p.mu * G_TRACK;
+  let left = dt;
+  for (let guard = 0; guard < 12 && left > 0; guard++) {
+    const a1 = s.v1 !== 0 ? -Math.sign(s.v1) * a : 0;
+    const a2 = s.v2 !== 0 ? -Math.sign(s.v2) * a : 0;
+    const ts1 = s.v1 !== 0 ? Math.abs(s.v1) / a : Infinity;
+    const ts2 = s.v2 !== 0 ? Math.abs(s.v2) / a : Infinity;
+    let h = Math.min(left, ts1, ts2);
+    // Signed separation D = x2 − x1; contact when |D| = CART while closing.
+    const D0 = s.x2 - s.x1, dv = s.v2 - s.v1, da = a2 - a1;
+    const sgn = Math.sign(D0) || 1;
+    let hit = false;
+    if (approaching(s) || (sgn * da < 0)) {
+      const tc = firstRoot(D0 - sgn * CART, dv, 0.5 * da, h);
+      if (tc !== null && sgn * (dv + da * tc) < 0) { h = tc; hit = true; }
+    }
+    const move = (x: number, v: number, acc: number) => x + v * h + 0.5 * acc * h * h;
+    const nx1 = move(s.x1, s.v1, a1), nx2 = move(s.x2, s.v2, a2);
+    const nv1 = h === ts1 ? 0 : s.v1 + a1 * h, nv2 = h === ts2 ? 0 : s.v2 + a2 * h;
+    s.Wr += p.m1 * a * Math.abs(nx1 - s.x1) + p.m2 * a * Math.abs(nx2 - s.x2);
+    s.x1 = nx1; s.x2 = nx2; s.v1 = nv1; s.v2 = nv2;
+    s.t += h;
+    left -= h;
+    if (hit) {
+      const leftCart = s.x1 < s.x2 ? 1 : 2;
+      const { w1, w2 } = afterImpact(p.m1, s.v1, p.m2, s.v2, p.e);
+      if (!s.impact) s.impact = { t: s.t, x: (leftCart === 1 ? s.x1 : s.x2) + CART / 2, u1: s.v1, u2: s.v2, w1, w2, x1: s.x1, x2: s.x2 };
+      s.impacts++;
+      s.v1 = w1;
+      s.v2 = w2;
+      const g = Math.abs(s.x2 - s.x1) - CART;
+      if (g < 0) { if (leftCart === 1) s.x1 += g; else s.x2 += g; }
+    }
+  }
+  if (left > 0) s.t += left;
+  // With friction everything stops in a finite time: the run ends when both carts are at rest
+  // (even past the end of the drawn track), with a generous safety limit.
+  if (s.v1 === 0 && s.v2 === 0) s.finished = true;
+  const vmax = Math.max(Math.abs(p.v1), Math.abs(p.v2));
+  if (s.t >= 60 * collisionSpeed(p) + (4 * vmax) / a) s.finished = true;
 }
 
 export function step(s: CollisionState, p: CollisionParams, dt: number): void {
   if (s.finished) return;
+  if (p.mu > 0) return stepWithFriction(s, p, dt);
   let left = dt;
   for (let guard = 0; guard < 4 && left > 0; guard++) {
     const leftCart = s.x1 < s.x2 ? 1 : 2;
@@ -93,7 +161,7 @@ export function step(s: CollisionState, p: CollisionParams, dt: number): void {
       s.t += tHit;
       left -= tHit;
       const { w1, w2 } = afterImpact(p.m1, s.v1, p.m2, s.v2, p.e);
-      if (!s.impact) s.impact = { t: s.t, x: (leftCart === 1 ? s.x1 : s.x2) + CART / 2, u1: s.v1, u2: s.v2, w1, w2 };
+      if (!s.impact) s.impact = { t: s.t, x: (leftCart === 1 ? s.x1 : s.x2) + CART / 2, u1: s.v1, u2: s.v2, w1, w2, x1: s.x1, x2: s.x2 };
       s.impacts++;
       s.v1 = w1;
       s.v2 = w2;
@@ -187,6 +255,26 @@ const experiments: GuidedExperiment<CollisionParams, CollisionState>[] = [
       return { done: false, progress: i ? `v₁′ = ${i.w1.toFixed(2)} m/s: todavía no rebota.` : 'Ejecuta hasta el choque.' };
     },
   },
+  {
+    id: 'gentle-touch',
+    title: 'Llegar justo',
+    objective: 'Con rozamiento en la pista, lanza el carro 1 para que llegue al carro 2 a menos de 0.5 m/s, pero sin quedarse corto.',
+    setup: { m1: 2, v1: 6, m2: 1, v2: 0, x1: 2, x2: 7, e: 0.6, mu: 0.2 },
+    instructions: ['Ejecuta y mira en Datos la velocidad con la que llega al choque (u₁).', 'Baja v₁ poco a poco.', 'Si se para antes de chocar, súbela un poco.'],
+    hints: ['El rozamiento frena con a = μg; hasta el otro carro hay 7 − 2 − 0.8 = 4.2 m.', 'Llega parado si v₁² = 2μg·d: v₁ = √(2 · 0.2 · 9.81 · 4.2) ≈ 4.06 m/s. Necesitas un poco más.'],
+    explanation: 'Con deceleración constante μg, la velocidad al llegar cumple u₁² = v₁² − 2μg·d. Cerca del valor mínimo √(2μg·d), un pequeño cambio de v₁ cambia mucho u₁: es como frenar un coche justo antes de un obstáculo. Es la misma ecuación de la distancia de frenado d = v²/(2μg).',
+    scoreLabel: 'Velocidad al llegar',
+    scoreUnit: 'm/s',
+    scoreBetter: 'min',
+    check: (ctx) => {
+      const i = imp(ctx), p = ctx.params;
+      if (!(p.mu > 0)) return { done: false, progress: 'Deja el rozamiento con la pista activado.' };
+      if (i && Math.abs(i.u1) < 0.5 && p.v2 === 0) return { done: true, score: Math.abs(i.u1) };
+      if (i) return { done: false, progress: `Llega a ${formatNumber(Math.abs(i.u1))} m/s: lánzalo más despacio.` };
+      if (ctx.state.finished) return { done: false, progress: 'Se paró antes de chocar: lánzalo un poco más rápido.' };
+      return { done: false, progress: 'Ejecuta hasta el choque.' };
+    },
+  },
 ];
 
 /* ------------------------------------------------------------------ model */
@@ -215,11 +303,12 @@ export const collisionModel: SimulationModel<CollisionParams, CollisionState> = 
   params,
   defaults,
   presets: [
-    { id: 'billiard', label: 'Billar', description: 'Masas iguales, elástico: intercambian velocidades.', params: { m1: 1, m2: 1, v1: 3, v2: 0, e: 1 } },
-    { id: 'stick', label: 'Se quedan pegados', description: 'e = 0.', params: { m1: 2, m2: 1, v1: 3, v2: 0, e: 0 } },
-    { id: 'wall', label: 'Contra algo pesado', description: 'El carro ligero rebota.', params: { m1: 0.5, m2: 15, v1: 3, v2: 0, e: 1 } },
-    { id: 'head-on', label: 'Frontal', description: 'Los dos carros se acercan.', params: { m1: 1, m2: 1, v1: 2, v2: -2, e: 1 } },
-    { id: 'truck', label: 'Camión y coche', description: 'Masa grande contra masa pequeña, inelástico.', params: { m1: 15, m2: 1, v1: 2, v2: 0, e: 0.2 } },
+    { id: 'billiard', label: 'Billar', description: 'Masas iguales, elástico: intercambian velocidades.', params: { m1: 1, m2: 1, v1: 3, v2: 0, e: 1, mu: 0 } },
+    { id: 'stick', label: 'Se quedan pegados', description: 'e = 0.', params: { m1: 2, m2: 1, v1: 3, v2: 0, e: 0, mu: 0 } },
+    { id: 'wall', label: 'Contra algo pesado', description: 'El carro ligero rebota.', params: { m1: 0.5, m2: 15, v1: 3, v2: 0, e: 1, mu: 0 } },
+    { id: 'head-on', label: 'Frontal', description: 'Los dos carros se acercan.', params: { m1: 1, m2: 1, v1: 2, v2: -2, e: 1, mu: 0 } },
+    { id: 'friction', label: 'Con rozamiento', description: 'Bloques que deslizan: se frenan antes y después del choque.', params: { m1: 2, m2: 1, v1: 4, v2: 0, e: 0.6, mu: 0.08 } },
+    { id: 'truck', label: 'Camión y coche', description: 'Masa grande contra masa pequeña, inelástico.', params: { m1: 15, m2: 1, v1: 2, v2: 0, e: 0.2, mu: 0 } },
   ],
   validate(raw) {
     const r = validateScalars<CollisionParams>(raw, params, defaults);
@@ -245,8 +334,9 @@ export const collisionModel: SimulationModel<CollisionParams, CollisionState> = 
   measurements(s, p) {
     const i = s.impact;
     const K0 = kinetic(p, p.v1, p.v2);
-    const pred = afterImpact(p.m1, p.v1, p.m2, p.v2, p.e);
-    const willHit = p.x1 < p.x2 ? p.v1 > p.v2 : p.v2 > p.v1;
+    // With friction the velocities just before the impact are lower than the initial ones.
+    const pred = p.mu > 0 ? (i ? afterImpact(p.m1, i.u1, p.m2, i.u2, p.e) : { w1: NaN, w2: NaN }) : afterImpact(p.m1, p.v1, p.m2, p.v2, p.e);
+    const willHit = p.mu > 0 ? !!i : p.x1 < p.x2 ? p.v1 > p.v2 : p.v2 > p.v1;
     const m: Measurement[] = [
       { id: 't', label: 'Tiempo', symbol: 't', value: s.t, unit: 's', precision: 2, level: 'explore', kind: 'live' },
       { id: 'v1', label: 'Velocidad carro 1', symbol: 'v₁', value: s.v1, unit: 'm/s', precision: 3, level: 'explore', kind: 'live' },
@@ -261,6 +351,11 @@ export const collisionModel: SimulationModel<CollisionParams, CollisionState> = 
       { id: 'K0', label: 'Energía cinética inicial', symbol: 'K₀', value: K0, unit: 'J', precision: 3, level: 'learn', kind: 'predicted' },
       { id: 'pw1', label: 'v₁′ (fórmula)', symbol: 'v₁′', value: willHit ? pred.w1 : null, unit: 'm/s', precision: 4, level: 'learn', kind: 'predicted', note: willHit ? undefined : 'No chocan' },
       { id: 'pw2', label: 'v₂′ (fórmula)', symbol: 'v₂′', value: willHit ? pred.w2 : null, unit: 'm/s', precision: 4, level: 'learn', kind: 'predicted' },
+      ...(p.mu > 0 ? [
+        { id: 'u1', label: 'v₁ justo antes del choque', symbol: 'v₁', value: i ? i.u1 : null, unit: 'm/s', precision: 4, level: 'learn', kind: 'result', note: 'El rozamiento ya lo ha frenado' } as Measurement,
+        { id: 'Wr', label: 'Energía disipada por la pista', symbol: 'W_r', value: s.Wr, unit: 'J', precision: 3, level: 'learn', kind: 'live' } as Measurement,
+        { id: 'd2', label: 'Recorrido del carro 2 tras el choque', symbol: 'd₂', value: i && s.finished ? Math.abs(s.x2 - i.x2) : null, unit: 'm', precision: 4, level: 'learn', kind: 'result', note: 'Fórmula: d = v₂′²/(2μ_r g)' } as Measurement,
+      ] : []),
       { id: 'vcm', label: 'Velocidad del centro de masas', symbol: 'v_cm', value: momentum(p, p.v1, p.v2) / (p.m1 + p.m2), unit: 'm/s', precision: 4, level: 'advanced', kind: 'predicted' },
     ];
     return m;
@@ -285,7 +380,9 @@ export const collisionModel: SimulationModel<CollisionParams, CollisionState> = 
   ],
   defaultCharts: ['v', 'p'],
   diagnostics(s, p) {
-    const out: Diagnostic[] = [{ id: 'exact', level: 'info', message: 'Movimiento uniforme entre choques (exacto) y choque instantáneo calculado con conservación del momento y el coeficiente de restitución.' }];
+    const out: Diagnostic[] = [{ id: 'exact', level: 'info', message: p.mu > 0
+      ? 'Movimiento uniformemente decelerado (a = μ_r g) entre choques, con el instante de contacto exacto; el choque es instantáneo y conserva el momento.'
+      : 'Movimiento uniforme entre choques (exacto) y choque instantáneo calculado con conservación del momento y el coeficiente de restitución.' }];
     if (s.impact) {
       const dp = momentum(p, s.impact.w1, s.impact.w2) - momentum(p, s.impact.u1, s.impact.u2);
       out.push({ id: 'dp', level: Math.abs(dp) > 1e-9 ? 'warning' : 'info', message: `Variación del momento total en el choque: ${dp.toExponential(2)} kg·m/s.` });

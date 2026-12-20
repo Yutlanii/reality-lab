@@ -116,7 +116,7 @@ Si quieres un color de identidad propio, añade `--lab-spring` a `tokens.css` (t
 
 `meta.area` debe ser el título de una de las áreas de `src/simulations/areas.ts` (Mecánica, Oscilaciones y ondas, Gravitación, Electromagnetismo, Óptica, Termodinámica, Física moderna). La biblioteca, el Resolver, la Academia e Inicio agrupan el contenido por área automáticamente.
 
-Si el laboratorio tiene vista 3D, impórtala bajo demanda para no cargar three.js al inicio (ver cómo se registran `projectile`, `orbit` y `magnetic-field`).
+Si el laboratorio tiene vista 3D, impórtala bajo demanda para no cargar three.js al inicio (ver cómo se registran en `registry.ts`). Para construirla, `src/rendering/three/studio.ts` ofrece el suelo y la rejilla con los colores del tema (`setupStudio`), el encuadre de cámara (`frameCamera`), flechas de vectores que siguen el tema (`ThemedArrow`) y materiales ligados a variables CSS (`themedMaterial`). Los ejemplos más cortos son `pendulum/view3d.tsx` y `spring/view3d.tsx`.
 
 ### Opciones del modelo que conviene conocer
 

@@ -230,6 +230,8 @@ describe('workspace', () => {
     // The three.js view is loaded on demand.
     expect((await screen.findByRole('note', {}, { timeout: 5000 })).textContent).toMatch(/WebGL/);
     await go('#/lab/pendulum');
+    expect(screen.getByRole('radiogroup', { name: 'Vista' })).toBeTruthy();
+    await go('#/lab/optics');
     expect(screen.queryByRole('radiogroup', { name: 'Vista' })).toBeNull();
   });
 

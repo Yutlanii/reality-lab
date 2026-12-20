@@ -25,15 +25,19 @@ import { lazy } from 'react';
 const Projectile3D = lazy(() => import('./projectile-motion/view3d').then((m) => ({ default: m.Projectile3D as LabDefinition['Scene'] })));
 const Orbit3D = lazy(() => import('./gravity-orbits/view3d').then((m) => ({ default: m.Orbit3D as LabDefinition['Scene'] })));
 const Magnetic3D = lazy(() => import('./magnetic-field/view3d').then((m) => ({ default: m.Magnetic3D as LabDefinition['Scene'] })));
+const Pendulum3D = lazy(() => import('./pendulum/view3d').then((m) => ({ default: m.Pendulum3D as LabDefinition['Scene'] })));
+const Incline3D = lazy(() => import('./inclined-plane/view3d').then((m) => ({ default: m.Incline3D as LabDefinition['Scene'] })));
+const Spring3D = lazy(() => import('./spring/view3d').then((m) => ({ default: m.Spring3D as LabDefinition['Scene'] })));
+const Collisions3D = lazy(() => import('./collisions/view3d').then((m) => ({ default: m.Collisions3D as LabDefinition['Scene'] })));
 
 export const LABS: LabDefinition[] = [
   { ...projectileLab, Scene3D: Projectile3D },
   { ...orbitLab, Scene3D: Orbit3D },
-  pendulumLab,
+  { ...pendulumLab, Scene3D: Pendulum3D },
   electricLab,
-  inclineLab,
-  springLab,
-  collisionLab,
+  { ...inclineLab, Scene3D: Incline3D },
+  { ...springLab, Scene3D: Spring3D },
+  { ...collisionLab, Scene3D: Collisions3D },
   circuitLab,
   { ...magneticLab, Scene3D: Magnetic3D },
   wavesLab,

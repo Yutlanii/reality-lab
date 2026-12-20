@@ -34,10 +34,18 @@
 - El Resolver acepta datos en los mismos rangos y marca como imposibles los resultados más rápidos que la luz.
 - Prueba automática `tests/numerical/limits.test.ts` para todos los extremos.
 
+## Hecho (0.4.0): realismo y más 3D
+
+- **Efectos realistas opcionales** (con 0 el modelo es el ideal): viento y aire más fino en altura en el tiro parabólico; resistencia del aire en el plano inclinado y en el péndulo; rozamiento de rodadura en los choques; rozamiento seco sobre el suelo en el muelle; resistencia interna de la pila en los circuitos.
+- **Vistas 3D nuevas**: péndulo, muelle, plano inclinado (con las fuerzas) y choques, con piezas comunes en `src/rendering/three/studio.ts`. Ya son 7 laboratorios con 3D.
+- **7 problemas nuevos del Resolver** (50 en total): velocidad terminal, alcance con aire y viento, distancia de frenado, esquiador con aire, choque y frenado, muelle con rozamiento seco y pila con resistencia interna. Todos se comprueban con la simulación, también en los extremos de sus datos.
+- **3 retos nuevos** (62 en total): máxima potencia de una pila real, llegar justo con rozamiento y la amplitud con rozamiento seco.
+- Prueba `tests/numerical/realism.test.ts` con las soluciones conocidas de cada efecto.
+
 ## Ideas siguientes
 
 - Modo docente: compartir un problema o reto como enlace (`#/lab/...?p=`) y fichas imprimibles con la solución.
-- Vista 3D para el campo eléctrico (superficie de potencial) y el péndulo.
+- Vista 3D para el campo eléctrico (superficie de potencial).
 
 ## Siguiente: escritorio (Windows primero)
 

@@ -8,7 +8,7 @@
 import type { AnyModel } from '../simulations/core/types';
 import { DEG, G_INPUT, G_PRESETS, runModel, tn, trim, type Problem, type ProblemInput, type SolutionStep, type Topic, type V, type Verification } from './problem-kit';
 import { TOPIC_MODULES } from './topics';
-import { projectileModel, type ProjectileParams, type ProjectileState } from '../simulations/projectile-motion/model';
+import { dragFactor, idealSolution, predictTrajectory, projectileModel, type ProjectileParams, type ProjectileState } from '../simulations/projectile-motion/model';
 import { orbitModel, G_SI, BODIES, elementsFrom, suggestedDt, type OrbitParams, type OrbitState } from '../simulations/gravity-orbits/model';
 import { pendulumModel, measuredPeriod, type PendulumParams, type PendulumState } from '../simulations/pendulum/model';
 import { electricModel } from '../simulations/electric-field/model';
@@ -41,6 +41,15 @@ function projectileVerify(v: V, angle: number): Verification {
   }
   values.hmax = s.apex ? s.apex.y : s.maxY;
   return { how: `Integración RK4 del movimiento con v₀ = ${v.v0} m/s y θ = ${trim(angle.toFixed(2))}°, hasta el impacto.`, values };
+}
+
+function dragParams(v: V): ProjectileParams {
+  return projectileModel.validate({ ...projectileModel.defaults, v0: v.v0, angle: v.angle, h0: 0, hf: 0, planet: 'custom', g: v.g, drag: true, mass: v.m, diameter: v.d, cd: v.cd, rho: v.rho, wind: v.w, thinning: false }).params;
+}
+
+/** The `sim` of a problem by id (lets a verify reuse its own simulation set-up). */
+function problemsSim(id: string): Problem['sim'] {
+  return (v, s) => PROBLEMS.find((p) => p.id === id)!.sim(v, s);
 }
 
 const BODY_PRESETS = [
@@ -234,6 +243,124 @@ export const PROBLEMS: Problem[] = [
   },
 
   /* ----------------------------------------- orbits */
+  {
+    id: 'terminal-velocity',
+    topic: 'projectile-motion',
+    title: 'Velocidad límite al caer con aire',
+    summary: 'Arrastre cuadrático: peso = rozamiento del aire.',
+    statement: (v) => `Un objeto de ${v.m} kg con forma aproximada de esfera de ${v.d} m de diámetro (C_d = ${v.cd}) cae en el aire (ρ = ${v.rho} kg/m³, g = ${v.g} m/s²). ¿Qué velocidad límite alcanza y cuánto tarda en llegar al 99 % de ella?`,
+    inputs: [
+      { key: 'm', label: 'Masa', symbol: 'm', unit: 'kg', value: 80, min: 1e-6, max: 1e4, step: 0.1 },
+      { key: 'd', label: 'Diámetro', symbol: 'd', unit: 'm', value: 0.6, min: 0.05, max: 100, step: 0.01 },
+      { key: 'cd', label: 'Coeficiente de arrastre', symbol: 'C_d', unit: '', value: 1, min: 0.01, max: 10, step: 0.01 },
+      { key: 'rho', label: 'Densidad del aire', symbol: '\\rho', unit: 'kg/m³', value: 1.225, min: 0.01, max: 2000, step: 0.001 },
+      G_INPUT,
+    ],
+    presets: [
+      { label: 'Paracaidista', values: { m: 80, d: 0.6, cd: 1, rho: 1.225 } },
+      { label: 'Gota de lluvia (2 mm)', values: { m: 4.2e-6, d: 0.002, cd: 0.5, rho: 1.225 } },
+      { label: 'Pelota de ping-pong', values: { m: 0.0027, d: 0.04, cd: 0.5, rho: 1.225 } },
+      { label: 'Canica en agua', values: { m: 0.005, d: 0.016, cd: 0.47, rho: 1000 } },
+    ],
+    solve: (v) => {
+      const A = (Math.PI * v.d * v.d) / 4;
+      const vt = Math.sqrt((2 * v.m * v.g) / (v.rho * v.cd * A));
+      const t99 = (vt / v.g) * Math.atanh(0.99);
+      const y99 = ((vt * vt) / v.g) * Math.log(Math.cosh(Math.atanh(0.99)));
+      return {
+        steps: [
+          { title: 'Fuerzas al caer', tex: String.raw`m\frac{dv}{dt} = m g - \tfrac12 \rho C_d A\, v^2`, note: 'El aire empuja hacia arriba con una fuerza que crece con v²; cuando iguala al peso, la velocidad deja de crecer.' },
+          { title: 'Área frontal de la esfera', tex: String.raw`A = \frac{\pi d^2}{4} = \frac{\pi\cdot ${tn(v.d)}^2}{4} = ${tn(A)}\ \mathrm{m^2}` },
+          { title: 'Velocidad límite (aceleración nula)', tex: String.raw`m g = \tfrac12\rho C_d A\, v_t^2 \;\Rightarrow\; v_t = \sqrt{\frac{2 m g}{\rho C_d A}} = \sqrt{\frac{2\cdot ${tn(v.m)}\cdot ${tn(v.g)}}{${tn(v.rho)}\cdot ${tn(v.cd)}\cdot ${tn(A)}}} = ${tn(vt)}\ \mathrm{m/s}` },
+          { title: 'Cómo se acerca a ella', tex: String.raw`v(t) = v_t \tanh\!\left(\frac{g t}{v_t}\right) \;\Rightarrow\; t_{99} = \frac{v_t}{g}\,\mathrm{artanh}(0.99) = ${tn(t99)}\ \mathrm{s}`, note: 'Solución exacta de la ecuación anterior partiendo del reposo.' },
+          { title: 'Altura que ha caído entonces', tex: String.raw`y = \frac{v_t^2}{g}\ln\cosh\!\left(\frac{g t}{v_t}\right) = ${tn(y99)}\ \mathrm{m}` },
+        ],
+        results: [
+          { id: 'vt', label: 'Velocidad límite', symbol: 'v_t', value: vt, unit: 'm/s' },
+          { id: 't99', label: 'Tiempo hasta el 99 %', symbol: 't_{99}', value: t99, unit: 's' },
+          { id: 'y99', label: 'Caída hasta el 99 %', symbol: 'y_{99}', value: y99, unit: 'm' },
+        ],
+      };
+    },
+    sim: (v, s) => {
+      const vt = s.results[0]!.value;
+      return { v0: 0, angle: -90, h0: Math.min(1e6, Math.max(1e-9, (6 * vt * vt) / v.g)), hf: 0, planet: 'custom', g: v.g, drag: true, mass: v.m, diameter: v.d, cd: v.cd, rho: v.rho, wind: 0, thinning: false };
+    },
+    verify: (v, s) => {
+      const vt = s.results[0]!.value;
+      const p = { ...projectileModel.defaults, ...(problemsSim('terminal-velocity')(v, s) as Partial<ProjectileParams>) };
+      let t99 = NaN, y99 = NaN;
+      // Frames short compared with v_t/g, so the 99 % instant is resolved for any size of object.
+      const { params } = projectileModel.validate(p);
+      const st = projectileModel.createState(params);
+      const dt = Math.min(projectileModel.dt(params), vt / v.g / 400);
+      for (let i = 0; i < 2_000_000 && !st.impact; i++) {
+        const prevV = Math.abs(st.y[3]!), prevT = st.t, prevY = st.y[1]!;
+        projectileModel.step(st, params, dt);
+        if (Number.isNaN(t99) && Math.abs(st.y[3]!) >= 0.99 * vt) {
+          const f = (0.99 * vt - prevV) / (Math.abs(st.y[3]!) - prevV);
+          t99 = prevT + f * (st.t - prevT);
+          y99 = params.h0 - (prevY + f * (st.y[1]! - prevY));
+        }
+      }
+      if (!st.impact) return null;
+      return { how: `Se dejó caer el objeto desde ${tn(p.h0).replace(/\\times 10\^\{(-?\d+)\}/, 'e$1')} m con arrastre (RK4): se midió la velocidad al llegar al suelo y cuándo alcanzó el 99 % de v_t.`, values: { vt: Math.abs(st.impact.vy), t99, y99 } };
+    },
+  },
+  {
+    id: 'drag-range',
+    topic: 'projectile-motion',
+    title: 'Alcance con resistencia del aire y viento',
+    summary: 'Sin fórmula cerrada: se resuelve numéricamente y se compara con el caso ideal.',
+    statement: (v) => `Se lanza una pelota de ${v.m} kg y ${v.d} m de diámetro (C_d = ${v.cd}) a ${v.v0} m/s con ${v.angle}° de inclinación, con un viento horizontal de ${v.w} m/s (positivo a favor; ρ = ${v.rho} kg/m³, g = ${v.g} m/s²). ¿Hasta dónde llega? ¿Cuánto le quita el aire respecto al tiro ideal?`,
+    inputs: [
+      { key: 'v0', label: 'Velocidad inicial', symbol: 'v_0', unit: 'm/s', value: 25, min: 0.01, max: 1e4, step: 0.5 },
+      { key: 'angle', label: 'Ángulo', symbol: '\\theta', unit: '°', value: 40, min: 1, max: 89, step: 0.5 },
+      { key: 'm', label: 'Masa', symbol: 'm', unit: 'kg', value: 0.43, min: 1e-6, max: 1e6, step: 0.01 },
+      { key: 'd', label: 'Diámetro', symbol: 'd', unit: 'm', value: 0.22, min: 1e-4, max: 100, step: 0.01 },
+      { key: 'cd', label: 'Coeficiente de arrastre', symbol: 'C_d', unit: '', value: 0.25, min: 0.01, max: 10, step: 0.01 },
+      { key: 'w', label: 'Viento (+ a favor)', symbol: 'w', unit: 'm/s', value: 0, min: -1e3, max: 1e3, step: 0.5 },
+      { key: 'rho', label: 'Densidad del aire', symbol: '\\rho', unit: 'kg/m³', value: 1.225, min: 0.01, max: 2000, step: 0.001 },
+      G_INPUT,
+    ],
+    presets: [
+      { label: 'Balón de fútbol', values: { v0: 25, angle: 40, m: 0.43, d: 0.22, cd: 0.25, w: 0 } },
+      { label: 'Contra el viento', values: { v0: 25, angle: 40, m: 0.43, d: 0.22, cd: 0.25, w: -10 } },
+      { label: 'Pelota de golf', values: { v0: 70, angle: 15, m: 0.046, d: 0.043, cd: 0.25, w: 0 } },
+      { label: 'Volante de bádminton', values: { v0: 50, angle: 30, m: 0.005, d: 0.06, cd: 0.6, w: 0 } },
+    ],
+    solve: (v) => {
+      const p = dragParams(v);
+      const ideal = idealSolution(p);
+      const { state } = predictTrajectory(p, 50);
+      const k = dragFactor(p);
+      const R = state.impact ? state.impact.x : NaN;
+      const T = state.impact ? state.impact.t : NaN;
+      const H = state.apex ? state.apex.y : state.maxY;
+      const Ri = ideal.range ?? NaN;
+      return {
+        steps: [
+          { title: 'Ecuaciones con arrastre cuadrático', tex: String.raw`\frac{d\vec v}{dt} = \vec g - k\,|\vec v - \vec w|\,(\vec v - \vec w),\qquad k = \frac{\rho C_d A}{2m}`, note: 'El aire frena según la velocidad relativa al aire (v − w). Las dos componentes quedan acopladas: no hay una fórmula cerrada para el alcance.' },
+          { title: 'Factor de arrastre', tex: String.raw`A = \frac{\pi d^2}{4} = ${tn((Math.PI * v.d * v.d) / 4)}\ \mathrm{m^2} \qquad k = ${tn(k)}\ \mathrm{m^{-1}}` },
+          { title: 'Sin aire (referencia)', tex: String.raw`R_{ideal} = \frac{v_0^2\sin 2\theta}{g} = ${tn(Ri)}\ \mathrm{m}` },
+          { title: 'Integración numérica (RK4)', tex: String.raw`R = ${tn(R)}\ \mathrm{m}\qquad t = ${tn(T)}\ \mathrm{s}\qquad h_{max} = ${tn(H)}\ \mathrm{m}`, note: 'Se avanza la trayectoria en pasos pequeños con el método de Runge-Kutta de orden 4 y el impacto se localiza con interpolación de Hermite (el mismo cálculo que el laboratorio).' },
+          { title: 'Efecto del aire', tex: String.raw`\frac{R}{R_{ideal}} = ${tn(R / Ri)}\;\Rightarrow\; \text{el aire le quita un } ${tn(Math.max(0, (1 - R / Ri) * 100), 3)}\,\%` },
+        ],
+        results: [
+          { id: 'x', label: 'Alcance', symbol: 'R', value: R, unit: 'm' },
+          { id: 't', label: 'Tiempo de vuelo', symbol: 't', value: T, unit: 's' },
+          { id: 'hmax', label: 'Altura máxima', symbol: 'h_{max}', value: H, unit: 'm' },
+          { id: 'Ri', label: 'Alcance sin aire', symbol: 'R_{ideal}', value: Ri, unit: 'm' },
+        ],
+      };
+    },
+    sim: (v) => ({ ...dragParams(v) }),
+    verify: (v) => {
+      const { s } = runModel<ProjectileParams, ProjectileState>(projectileModel, dragParams(v), () => false);
+      if (!s.impact) return null;
+      return { how: 'Se lanzó la pelota en el laboratorio, con arrastre y viento, y se midió dónde y cuándo cae y su altura máxima.', values: { x: s.impact.x, t: s.impact.t, hmax: s.apex ? s.apex.y : s.maxY } };
+    },
+  },
   {
     id: 'circular-orbit',
     topic: 'gravity-orbits',

@@ -64,8 +64,8 @@ RK4 con \(\Delta t = \min(1/200, \max(1/2000, t_{vuelo}/8000))\) s, de modo que 
 
 ### Supuestos y limitaciones
 
-- g uniforme; Tierra plana; sin rotación terrestre (sin Coriolis); sin viento.
-- Arrastre cuadrático con C_d constante: no modela la crisis de arrastre, el efecto Magnus (efecto de la pelota) ni las variaciones de la densidad con la altura.
+- g uniforme; Tierra plana; sin rotación terrestre (sin Coriolis). Viento horizontal uniforme opcional (ver «Efectos realistas»).
+- Arrastre cuadrático con C_d constante: no modela la crisis de arrastre ni el efecto Magnus (efecto de la pelota). La densidad puede disminuir con la altura (opción «aire más fino arriba»).
 - El proyectil es un punto: se dibuja con tamaño visible, no a escala.
 
 ### Validación
@@ -464,3 +464,56 @@ El tiempo de la Tierra avanza con paso fijo y el propio con dτ = dt/γ, que es 
 - Taylor, E. F., Wheeler, J. A. *Spacetime Physics*, 2.ª ed. W. H. Freeman, 1992: dilatación del tiempo, contracción de longitudes, muones.
 - Particle Data Group, Navas, S. et al. *Phys. Rev. D* 110, 030001 (2024): vida media del muon.
 - Lide, D. R. (ed.). *CRC Handbook of Chemistry and Physics*: funciones de trabajo e índices de refracción.
+
+---
+
+## Efectos realistas (0.4.0)
+
+Opcionales en cada laboratorio; con el valor 0 el modelo es exactamente el ideal de las secciones anteriores. Cada efecto tiene su prueba en `tests/numerical/realism.test.ts` y problemas del Resolver que lo usan.
+
+### Tiro parabólico: viento y atmósfera
+
+El arrastre actúa contra la velocidad **relativa al aire**, con viento horizontal uniforme \(w\):
+
+$$
+\ddot{\vec r} = -g\,\hat y - k\,\frac{\rho(y)}{\rho_0}\,|\vec v - \vec w|\,(\vec v - \vec w),\qquad \rho(y) = \rho_0\,e^{-y/H},\ H = 8500\ \mathrm{m}
+$$
+
+La atmósfera exponencial es opcional («aire más fino arriba»). El paso interno de RK4 se limita al 5 % del tiempo de arrastre \(1/(k|v_{rel}|)\) y del tiempo de relajación \(1/\sqrt{kg}\). Validación: un objeto que se mueve con el viento no nota arrastre en x; el viento en contra acorta el alcance y a favor lo alarga; la caída vertical tiende a \(v_t = \sqrt{g/k}\).
+
+### Plano inclinado: resistencia del aire
+
+$$
+m\ddot s = F_{\parallel} - \mu_k N\,\mathrm{sgn}(v) - k_{aire}\,v|v|
+$$
+
+RK4 con la dirección fija en cada subpaso (subpaso ≤ τ/4000, ≤ 2 % del tiempo de arrastre y del de relajación); las paradas y los extremos de la rampa se localizan dentro del subpaso. El trabajo del aire \(W_a\) se obtiene del balance de energía. Validación: bajando desde el reposo, \(v^2 = v_t^2\,(1 - e^{-2kL/m})\) con \(v_t^2 = m\,a_0/k\).
+
+### Choques: rozamiento de rodadura
+
+Cada carro frena con deceleración constante \(\mu g\) mientras se mueve. El movimiento por tramos es exacto (parábolas), y el instante de contacto es la primera raíz de una cuadrática, así que el resultado no depende de Δt. La simulación termina cuando los dos carros se paran. Validación: velocidad al llegar \(u_1 = \sqrt{v_1^2 - 2\mu g\,d}\), distancia de frenado \(d = w^2/(2\mu g)\) y balance \(K_0 = K + W_r + \Delta K_{choque}\).
+
+### Muelle: rozamiento seco (Coulomb) sobre el suelo
+
+$$
+m\ddot x = -kx - \mu m g\,\mathrm{sgn}(\dot x)
+$$
+
+Cada media oscilación es un MAS centrado en \(\pm\delta\), con \(\delta = \mu m g/k\). Los instantes en que \(v = 0\) se localizan con Hermite y se rehace el tramo hasta ese punto. Si \(|x| \le \delta\), el rozamiento estático lo sujeta y el bloque queda quieto. Validación: cada punto de retorno es \(2\delta\) menor que el anterior (\(4\delta\) por oscilación, decaimiento lineal), el semiperiodo es \(\pi\sqrt{m/k}\) y el número de paradas es \(\lceil (x_0-\delta)/(2\delta) \rceil\).
+
+### Péndulo: arrastre cuadrático
+
+$$
+\ddot\theta = -\frac{g}{L}\sin\theta - b'\dot\theta - c\,\dot\theta|\dot\theta|,\qquad c = \frac{k_{aire} L}{m}
+$$
+
+Para amplitudes pequeñas, cada semioscilación pierde \(\Delta A \approx \tfrac{8}{3}\,c\,A^2\). Se prueba con una tolerancia del ±10 %, porque es una aproximación de primer orden.
+
+### Circuitos: resistencia interna de la pila
+
+$$
+I = \frac{\varepsilon}{R_{eq} + r},\qquad V_{bornes} = \varepsilon - I r,\qquad P_r = I^2 r
+$$
+
+En la carga RC, r está en serie con R₁: \(\tau = (R_1 + r)\,C\).
+

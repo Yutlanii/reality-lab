@@ -54,6 +54,7 @@ export interface V {
   L: number; T: number; theta: number; q1: number; q2: number; d: number; x1: number; x2: number; px: number; py: number;
   m: number; mu: number; muS: number; F: number; k: number; A: number; m1: number; m2: number; v1: number; v2: number; e: number; dt: number; V: number; R1: number; R2: number; C: number; t: number; frac: number;
   B: number; E: number; f: number; n: number; lin: number; n1: number; n2: number; dO: number; hO: number; nmol: number; VL: number; P1: number; T1: number; T2: number; Mg: number; lam: number; phi: number; vc: number; Dly: number; hkm: number; ty: number;
+  cd: number; rho: number; w: number; kA: number; r: number;
 }
 
 export interface Problem {

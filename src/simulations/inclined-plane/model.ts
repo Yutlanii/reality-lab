@@ -6,6 +6,8 @@ import { formatNumber, texNumber } from '../../utilities/format';
  * (positive up the slope), v = ds/dt. The forces along the slope are constant
  * between events (start/stop, change of direction), so each step is integrated
  * exactly with constant acceleration; events are located analytically.
+ * With air resistance (F = k·v², opposite to v) the step is integrated with RK4
+ * in short substeps and the events are located by interpolation.
  */
 import type { Diagnostic, GuidedExperiment, Measurement, ParamSpec, SimulationModel } from '../core/types';
 import { validateScalars } from '../core/validation';
@@ -19,13 +21,14 @@ export interface InclineParams {
   muS: number; // static friction coefficient
   muK: number; // kinetic friction coefficient
   F: number; // N, applied force parallel to the incline (+ up)
+  kAir: number; // kg/m, quadratic air resistance F = k v² (k = ½ρC_dA)
   g: number; // m/s²
   showForces: boolean;
   showComponents: boolean;
 }
 
 const defaults: InclineParams = {
-  angle: 30, L: 5, s0: 5, v0: 0, m: 2, muS: 0.3, muK: 0.2, F: 0, g: 9.81, showForces: true, showComponents: false,
+  angle: 30, L: 5, s0: 5, v0: 0, m: 2, muS: 0.3, muK: 0.2, F: 0, kAir: 0, g: 9.81, showForces: true, showComponents: false,
 };
 
 const params: ParamSpec[] = [
@@ -33,6 +36,7 @@ const params: ParamSpec[] = [
   { kind: 'number', key: 'm', label: 'Masa del bloque', symbol: 'm', unit: 'kg', min: 0.1, max: 50, limits: [1e-6, 1e9], step: 0.1, precision: 1, group: 'block', level: 'explore' },
   { kind: 'number', key: 'muS', label: 'Rozamiento estático', symbol: 'μₑ', min: 0, max: 1.5, limits: [0, 100], step: 0.01, precision: 2, group: 'friction', level: 'explore', description: 'Decide si el bloque empieza a moverse: lo sujeta mientras la fuerza neta sin rozamiento no supere μₑ·N.' },
   { kind: 'number', key: 'muK', label: 'Rozamiento dinámico', symbol: 'μ_d', min: 0, max: 1.5, limits: [0, 100], step: 0.01, precision: 2, group: 'friction', level: 'explore', description: 'Actúa mientras el bloque desliza. Siempre μ_d ≤ μₑ.' },
+  { kind: 'number', key: 'kAir', label: 'Resistencia del aire', symbol: 'k', unit: 'kg/m', min: 0, max: 2, limits: [0, 1e6], step: 0.01, precision: 3, group: 'friction', level: 'learn', description: 'Fuerza del aire F = k·v², opuesta a la velocidad (k = ½ρC_dA; una persona en un trineo, k ≈ 0.3 kg/m). 0 = sin aire.' },
   { kind: 'number', key: 'F', label: 'Fuerza aplicada (paralela)', symbol: 'F', unit: 'N', min: -300, max: 300, limits: [-1e12, 1e12], step: 0.5, precision: 1, group: 'block', level: 'learn', description: 'Positiva hacia arriba de la rampa.' },
   { kind: 'number', key: 'v0', label: 'Velocidad inicial', symbol: 'v₀', unit: 'm/s', min: -20, max: 20, limits: [-1e5, 1e5], step: 0.1, precision: 1, group: 'block', level: 'learn', description: 'Positiva hacia arriba de la rampa.' },
   { kind: 'number', key: 's0', label: 'Posición inicial (desde abajo)', symbol: 's₀', unit: 'm', min: 0, max: 20, limits: [0, 1e6], step: 0.1, precision: 1, group: 'incline', level: 'learn' },
@@ -58,6 +62,8 @@ export interface InclineState {
   Wf: number;
   /** Work done by the applied force so far (J). */
   WF: number;
+  /** Energy dissipated by air resistance so far (J). */
+  Wa: number;
   E0: number;
   /** Acceleration measured while sliding in one direction (m/s²); null until it moves. */
   aMeasured: number | null;
@@ -118,7 +124,7 @@ export function inclineSpeed(p: InclineParams): number {
 
 export function createState(p: InclineParams): InclineState {
   const s0 = Math.min(p.s0, p.L);
-  return { t: 0, s: s0, v: p.v0, a: 0, friction: 0, Wf: 0, WF: 0, E0: mechanicalEnergy(p, s0, p.v0), aMeasured: null, vmax: Math.abs(p.v0), end: null, tEnd: NaN, vEnd: NaN };
+  return { t: 0, s: s0, v: p.v0, a: 0, friction: 0, Wf: 0, WF: 0, Wa: 0, E0: mechanicalEnergy(p, s0, p.v0), aMeasured: null, vmax: Math.abs(p.v0), end: null, tEnd: NaN, vEnd: NaN };
 }
 
 /** First time in (0, h] at which s + v t + a t²/2 reaches `target`, or null. */
@@ -139,8 +145,100 @@ function hitTime(s: number, v: number, a: number, target: number, h: number): nu
   return best;
 }
 
+/**
+ * Terminal speed for sliding in direction dir (+1 up, −1 down) with air resistance:
+ * k v² balances the net force with kinetic friction. null without air or if the net force does not push that way.
+ */
+export function terminalSpeed(p: InclineParams, dir: number): number | null {
+  if (!(p.kAir > 0)) return null;
+  const net = dir * (drivingForce(p) - dir * p.muK * normalForce(p));
+  return net > 0 ? Math.sqrt(net / p.kAir) : null;
+}
+
+/** Step with air resistance: RK4 on (s, v) with the direction of motion fixed within each substep. */
+function stepWithAir(st: InclineState, p: InclineParams, dt: number): void {
+  const kq = p.kAir / p.m;
+  const hBase = Math.max(inclineTimescale(p) / 4000, 1e-12);
+  let left = dt;
+  for (let guard = 0; guard < 200_000 && left > 0 && !st.end; guard++) {
+    let dir: number;
+    if (Math.abs(st.v) < EPS_V) {
+      st.v = 0;
+      if (holdsAtRest(p)) {
+        st.a = 0;
+        st.friction = -drivingForce(p);
+        st.end = 'rest';
+        st.tEnd = st.t;
+        st.vEnd = 0;
+        return;
+      }
+      dir = Math.sign(drivingForce(p));
+    } else dir = Math.sign(st.v);
+    if ((st.s <= 0 && dir < 0) || (st.s >= p.L && dir > 0)) {
+      st.end = dir < 0 ? 'bottom' : 'top';
+      st.tEnd = st.t;
+      st.vEnd = st.v;
+      return;
+    }
+    const a0 = slidingAcceleration(p, dir);
+    const acc = (v: number) => a0 - kq * v * Math.abs(v);
+    const sp = Math.abs(st.v);
+    // Also short compared with the time to approach the terminal speed, 1/√(k·|a₀|/m),
+    // which is what matters when starting from rest.
+    const tRelax = a0 !== 0 ? 1 / Math.sqrt(kq * Math.abs(a0)) : Infinity;
+    const h = Math.min(left, hBase, sp > 0 ? 0.02 / (kq * sp) : hBase, 0.02 * tRelax);
+    // RK4 for ds/dt = v, dv/dt = acc(v).
+    const v0 = st.v, s0 = st.s;
+    const k1v = acc(v0), k1s = v0;
+    const k2v = acc(v0 + 0.5 * h * k1v), k2s = v0 + 0.5 * h * k1v;
+    const k3v = acc(v0 + 0.5 * h * k2v), k3s = v0 + 0.5 * h * k2v;
+    const k4v = acc(v0 + h * k3v), k4s = v0 + h * k3v;
+    let v1 = v0 + (h / 6) * (k1v + 2 * k2v + 2 * k3v + k4v);
+    let s1 = s0 + (h / 6) * (k1s + 2 * k2s + 2 * k3s + k4s);
+    let used = h;
+    let event: 'stop' | 'bottom' | 'top' | null = null;
+    // Stop: the velocity would reverse within the substep (friction and air both oppose motion).
+    if (Math.abs(v0) >= EPS_V && Math.sign(v1) !== dir) {
+      const frac = v0 / (v0 - v1);
+      used = h * frac;
+      s1 = s0 + (s1 - s0) * frac;
+      v1 = 0;
+      event = 'stop';
+    }
+    if (s1 <= 0 && dir < 0) {
+      const frac = s0 / (s0 - s1);
+      used *= frac; v1 = v0 + (v1 - v0) * frac; s1 = 0; event = 'bottom';
+    } else if (s1 >= p.L && dir > 0) {
+      const frac = (p.L - s0) / (s1 - s0);
+      used *= frac; v1 = v0 + (v1 - v0) * frac; s1 = p.L; event = 'top';
+    }
+    const ds = s1 - s0;
+    const fr = -dir * p.muK * normalForce(p);
+    st.Wf += Math.abs(fr * ds);
+    st.WF += p.F * ds;
+    // Air work from the energy balance of this substep (exact up to the RK4 error).
+    const dE = 0.5 * p.m * (v1 * v1 - v0 * v0) + p.m * p.g * (height(p, s1) - height(p, s0));
+    st.Wa += Math.max(0, p.F * ds - Math.abs(fr * ds) - dE);
+    st.s = s1;
+    st.v = v1;
+    st.t += used;
+    st.a = acc(v0);
+    st.friction = fr;
+    left -= used;
+    if (Math.abs(st.v) > st.vmax) st.vmax = Math.abs(st.v);
+    if (st.aMeasured === null && Math.abs(st.a) > 0) st.aMeasured = st.a;
+    if (event === 'bottom' || event === 'top') {
+      st.end = event;
+      st.tEnd = st.t;
+      st.vEnd = st.v;
+    }
+  }
+  if (!st.end && left > 0) st.t += left;
+}
+
 export function step(st: InclineState, p: InclineParams, dt: number): void {
   if (st.end) return;
+  if (p.kAir > 0) return stepWithAir(st, p, dt);
   let left = dt;
   for (let guard = 0; guard < 8 && left > 0 && !st.end; guard++) {
     let a: number;
@@ -320,11 +418,12 @@ export const inclineModel: SimulationModel<InclineParams, InclineState> = {
   params,
   defaults,
   presets: [
-    { id: 'ice', label: 'Hielo', description: 'Casi sin rozamiento.', params: { muS: 0.03, muK: 0.02, F: 0, v0: 0 } },
-    { id: 'wood', label: 'Madera', description: 'μₑ = 0.5, μ_d = 0.3.', params: { muS: 0.5, muK: 0.3, F: 0, v0: 0 } },
-    { id: 'rubber', label: 'Goma', description: 'Mucho rozamiento: no desliza.', params: { muS: 1, muK: 0.8, F: 0, v0: 0 } },
-    { id: 'push', label: 'Empujar hacia arriba', description: 'Una fuerza de 40 N lo sube.', params: { F: 40, s0: 0.5, v0: 0, muS: 0.3, muK: 0.2 } },
-    { id: 'throw', label: 'Lanzado hacia arriba', description: 'Sube, frena y vuelve a bajar.', params: { s0: 0.2, v0: 6, F: 0, muS: 0.3, muK: 0.2, L: 8 } },
+    { id: 'ice', label: 'Hielo', description: 'Casi sin rozamiento.', params: { muS: 0.03, muK: 0.02, F: 0, v0: 0, kAir: 0 } },
+    { id: 'wood', label: 'Madera', description: 'μₑ = 0.5, μ_d = 0.3.', params: { muS: 0.5, muK: 0.3, F: 0, v0: 0, kAir: 0 } },
+    { id: 'rubber', label: 'Goma', description: 'Mucho rozamiento: no desliza.', params: { muS: 1, muK: 0.8, F: 0, v0: 0, kAir: 0 } },
+    { id: 'push', label: 'Empujar hacia arriba', description: 'Una fuerza de 40 N lo sube.', params: { F: 40, s0: 0.5, v0: 0, muS: 0.3, muK: 0.2, kAir: 0 } },
+    { id: 'sled', label: 'Trineo con aire', description: 'Rampa de nieve de 200 m: el aire limita la velocidad.', params: { angle: 20, L: 200, s0: 200, v0: 0, m: 80, muS: 0.1, muK: 0.05, F: 0, kAir: 0.3 } },
+    { id: 'throw', label: 'Lanzado hacia arriba', description: 'Sube, frena y vuelve a bajar.', params: { s0: 0.2, v0: 6, F: 0, muS: 0.3, muK: 0.2, L: 8, kAir: 0 } },
   ],
   validate(raw) {
     const r = validateScalars<InclineParams>(raw, params, defaults);
@@ -373,6 +472,10 @@ export const inclineModel: SimulationModel<InclineParams, InclineState> = {
       { id: 'fr', label: 'Rozamiento', symbol: 'f_r', value: s.friction, unit: 'N', precision: 2, level: 'learn', kind: 'live' },
       { id: 'E', label: 'Energía mecánica', symbol: 'E', value: E, unit: 'J', precision: 3, level: 'learn', kind: 'live' },
       { id: 'Wf', label: 'Energía disipada por rozamiento', symbol: 'W_r', value: s.Wf, unit: 'J', precision: 3, level: 'learn', kind: 'live' },
+      ...(p.kAir > 0 ? [
+        { id: 'Wa', label: 'Energía disipada por el aire', symbol: 'W_aire', value: s.Wa, unit: 'J', precision: 3, level: 'learn', kind: 'live' } as Measurement,
+        { id: 'vt', label: 'Velocidad límite bajando', symbol: 'v_t', value: terminalSpeed(p, -1), unit: 'm/s', precision: 4, level: 'explore', kind: 'predicted', note: terminalSpeed(p, -1) === null ? 'No desliza hacia abajo' : 'k v_t² = mg(sen θ − μ_d cos θ) − F' } as Measurement,
+      ] : []),
       { id: 'tEnd', label: 'Tiempo hasta el final', symbol: 't_f', value: s.end && s.end !== 'rest' ? s.tEnd : null, unit: 's', precision: 4, level: 'explore', kind: 'result', note: s.end === 'rest' ? 'No se mueve' : undefined },
       { id: 'vEnd', label: 'Velocidad final', symbol: 'v_f', value: s.end && s.end !== 'rest' ? Math.abs(s.vEnd) : null, unit: 'm/s', precision: 4, level: 'explore', kind: 'result' },
       { id: 'W', label: 'Peso', symbol: 'P = mg', value: p.m * p.g, unit: 'N', precision: 2, level: 'explore', kind: 'predicted' },
@@ -392,7 +495,7 @@ export const inclineModel: SimulationModel<InclineParams, InclineState> = {
     { id: 'K', label: 'K', unit: 'J', color: '--sci-kinetic', sample: (s, p) => 0.5 * p.m * s.v * s.v },
     { id: 'U', label: 'U', unit: 'J', color: '--sci-potential', sample: (s, p) => p.m * p.g * height(p, s.s) },
     { id: 'E', label: 'E', unit: 'J', color: '--sci-energy', sample: (s, p) => mechanicalEnergy(p, s.s, s.v) },
-    { id: 'Wf', label: 'Disipada', unit: 'J', color: '--sci-reference', sample: (s) => s.Wf },
+    { id: 'Wf', label: 'Disipada', unit: 'J', color: '--sci-reference', sample: (s) => s.Wf + s.Wa },
   ],
   charts: [
     { id: 'v', title: 'Velocidad v(t)', x: 't', y: ['v'], level: 'explore', symmetric: true },
@@ -402,8 +505,10 @@ export const inclineModel: SimulationModel<InclineParams, InclineState> = {
   ],
   defaultCharts: ['v', 'energy'],
   diagnostics(s, p) {
-    const out: Diagnostic[] = [{ id: 'exact', level: 'info', message: 'Integración exacta: entre eventos la aceleración es constante y los instantes de parada y llegada se calculan analíticamente.' }];
-    const balance = mechanicalEnergy(p, s.s, s.v) + s.Wf - s.WF - s.E0;
+    const out: Diagnostic[] = [p.kAir > 0
+      ? { id: 'rk4', level: 'info', message: 'Con resistencia del aire la aceleración depende de v: se integra con RK4 en pasos cortos y las paradas y llegadas se localizan por interpolación.' }
+      : { id: 'exact', level: 'info', message: 'Integración exacta: entre eventos la aceleración es constante y los instantes de parada y llegada se calculan analíticamente.' }];
+    const balance = mechanicalEnergy(p, s.s, s.v) + s.Wf + s.Wa - s.WF - s.E0;
     out.push({ id: 'balance', level: Math.abs(balance) > 1e-6 * Math.max(1, s.E0) ? 'warning' : 'info', message: `Balance de energía E + W_roz − W_F − E₀ = ${balance.toExponential(2)} J.` });
     return out;
   },
@@ -429,6 +534,7 @@ export const inclineModel: SimulationModel<InclineParams, InclineState> = {
       { id: 'normal', title: 'Normal', tex: 'N = m g \\cos\\theta', level: 'explore', live: (p) => `N = ${f(p.m, 2)}\\cdot ${f(p.g, 2)}\\cdot\\cos ${f(p.angle, 1)}^\\circ = ${f(normalForce(p), 3)}\\,\\mathrm{N}` },
       { id: 'slide', title: 'Aceleración al bajar (sin F)', tex: 'a = g(\\sin\\theta - \\mu_d\\cos\\theta)', level: 'explore', live: (p) => holdsAtRest(p) ? `\\tan ${f(p.angle, 1)}^\\circ = ${f(Math.tan(p.angle * DEG), 3)} \\le \\mu_e = ${f(p.muS, 2)}\\ \\Rightarrow\\ \\text{no desliza}` : `a = ${f(Math.abs(accelerationFromRest(p)), 4)}\\,\\mathrm{m/s^2}` },
       { id: 'critical', title: 'Condición para deslizar', tex: '\\tan\\theta > \\mu_e', level: 'learn', live: (p) => `\\theta_c = \\arctan ${f(p.muS, 2)} = ${f(criticalAngle(p.muS), 2)}^\\circ` },
+      { id: 'air', title: 'Resistencia del aire y velocidad límite', tex: 'm a = F - m g\\sin\\theta \\mp \\mu_d m g\\cos\\theta \\mp k v^2,\\qquad v_t = \\sqrt{\\frac{m g(\\sin\\theta - \\mu_d\\cos\\theta) - F}{k}}', level: 'learn', live: (p) => { const vt = terminalSpeed(p, -1); return p.kAir > 0 ? (vt === null ? '\\text{No desliza hacia abajo}' : `v_t = ${f(vt, 3)}\\,\\mathrm{m/s}`) : null; } },
       { id: 'energy', title: 'Balance de energía', tex: '\\Delta K + \\Delta U = W_F - W_{roz}', level: 'learn', live: (_p, s) => `W_{roz} = ${f(s.Wf, 3)}\\,\\mathrm{J}` },
     ],
     variables: [
@@ -444,7 +550,7 @@ export const inclineModel: SimulationModel<InclineParams, InclineState> = {
       { id: 'q2', prompt: 'Si duplicas la masa del bloque, su aceleración al deslizar…', options: ['Se duplica', 'Se reduce a la mitad', 'No cambia'], correct: 2, feedback: 'Todas las fuerzas crecen con m y se cancela en a = F/m.' },
       { id: 'q3', prompt: '¿Para qué ángulo empieza a deslizar un bloque con μₑ = 1?', options: ['30°', '45°', '60°'], correct: 1, feedback: 'tan θ = 1 ⇒ θ = 45°.' },
     ],
-    assumptions: ['Bloque rígido que no vuelca ni rueda.', 'Rozamiento de Coulomb: estático hasta μₑN y dinámico constante μ_dN.', 'La fuerza aplicada es paralela a la rampa (no cambia la normal).', 'Sin resistencia del aire.'],
+    assumptions: ['Bloque rígido que no vuelca ni rueda.', 'Rozamiento de Coulomb: estático hasta μₑN y dinámico constante μ_dN.', 'La fuerza aplicada es paralela a la rampa (no cambia la normal).', 'Resistencia del aire opcional, cuadrática (F = k v²) con k constante.'],
     limitations: ['Los coeficientes de rozamiento reales dependen de la velocidad, la temperatura y el estado de las superficies.', 'Al llegar al final de la rampa la simulación se detiene (no modela el tramo horizontal).'],
     numerics: [{ title: 'Solución exacta', body: 'Entre eventos las fuerzas son constantes, así que la posición se avanza con s = s₀ + vt + at²/2 sin error de integración. Los instantes de parada (v = 0) y de llegada a los extremos se calculan resolviendo la ecuación de segundo grado.' }],
   },

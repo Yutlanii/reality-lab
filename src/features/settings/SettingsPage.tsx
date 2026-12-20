@@ -104,7 +104,7 @@ export function SettingsPage() {
 
       <section className="settings-group">
         <h2>Acerca de</h2>
-        <p>Reality Lab 0.3.1. Todos los resultados se calculan con las ecuaciones físicas y métodos numéricos documentados; no se usa IA para calcular.</p>
+        <p>Reality Lab 0.4.0. Todos los resultados se calculan con las ecuaciones físicas y métodos numéricos documentados; no se usa IA para calcular.</p>
         <p className="muted small">Componentes de terceros: React, three.js y KaTeX (MIT); Red Hat Text, Red Hat Display y JetBrains Mono (SIL OFL 1.1). Detalle en <code>docs/third-party.md</code>.</p>
       </section>
     </div>

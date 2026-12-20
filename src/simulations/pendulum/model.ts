@@ -19,6 +19,7 @@ export interface PendulumParams {
   omega0: number; // degrees/s
   m: number; // kg
   b: number; // damping coefficient, 1/s (θ'' + b θ' + …)
+  kAir: number; // kg/m, quadratic air resistance on the bob F = k v² (k = ½ρC_dA)
   driveA: number; // drive amplitude, rad/s²
   driveW: number; // drive angular frequency, rad/s
   showSmallAngle: boolean;
@@ -34,6 +35,7 @@ const defaults: PendulumParams = {
   omega0: 0,
   m: 1,
   b: 0,
+  kAir: 0,
   driveA: 0,
   driveW: 2,
   showSmallAngle: false,
@@ -58,6 +60,7 @@ const params: ParamSpec[] = [
   },
   { kind: 'number', key: 'g', label: 'Gravedad', symbol: 'g', unit: 'm/s²', min: 0.1, max: 30, limits: [0.01, 1e4], step: 0.01, precision: 2, group: 'environment', level: 'explore' },
   { kind: 'number', key: 'b', label: 'Amortiguamiento', symbol: 'b', unit: '1/s', min: 0, max: 5, limits: [0, 1e4], step: 0.01, precision: 2, group: 'environment', level: 'learn', description: 'Coeficiente del término bθ′ (par de rozamiento viscoso dividido por mL²).' },
+  { kind: 'number', key: 'kAir', label: 'Resistencia del aire', symbol: 'k', unit: 'kg/m', min: 0, max: 0.05, limits: [0, 1e6], step: 0.0005, precision: 4, group: 'environment', level: 'learn', description: 'Arrastre cuadrático sobre la masa, F = k·v² (k = ½ρC_dA; una pelota de tenis ≈ 0.002 kg/m). Frena más las oscilaciones grandes: la amplitud baja ≈ (8/3)(kL/m)·A² por oscilación.' },
   { kind: 'number', key: 'driveA', label: 'Excitación: amplitud', symbol: 'A', unit: 'rad/s²', min: 0, max: 20, limits: [0, 1e6], step: 0.01, precision: 2, group: 'drive', level: 'advanced' },
   { kind: 'number', key: 'driveW', label: 'Excitación: frecuencia', symbol: 'ω_d', unit: 'rad/s', min: 0.1, max: 20, limits: [1e-3, 1e4], step: 0.01, precision: 2, group: 'drive', level: 'advanced' },
   { kind: 'boolean', key: 'showSmallAngle', label: 'Péndulo de ángulo pequeño (comparación)', group: 'display', level: 'learn', resets: false },
@@ -76,18 +79,28 @@ export interface PendulumState {
   crossTimesLin: number[];
   maxAbsTheta: number;
   maxDrift: number;
+  /** |θ| at each turning point (ω = 0), most recent last. */
+  peaks: number[];
 }
+
+/** Angular deceleration factor of the air drag: α_air = −(kL/m)·ω|ω|. */
+export const airFactor = (p: PendulumParams): number => (p.kAir * p.L) / p.m;
 
 export function derivative(p: PendulumParams) {
   const w2 = p.g / p.L;
+  const c = airFactor(p);
   return (t: number, y: Float64Array, out: Float64Array): void => {
     const drive = p.driveA > 0 ? p.driveA * Math.cos(p.driveW * t) : 0;
-    out[0] = y[1]!;
-    out[1] = -w2 * Math.sin(y[0]!) - p.b * y[1]! + drive;
-    out[2] = y[3]!;
-    out[3] = -w2 * y[2]! - p.b * y[3]! + drive;
+    const w = y[1]!, wl = y[3]!;
+    out[0] = w;
+    out[1] = -w2 * Math.sin(y[0]!) - p.b * w - c * w * Math.abs(w) + drive;
+    out[2] = wl;
+    out[3] = -w2 * y[2]! - p.b * wl - c * wl * Math.abs(wl) + drive;
   };
 }
+
+/** Small-amplitude estimate of the amplitude lost per oscillation by air drag (rad). */
+export const airAmplitudeLoss = (p: PendulumParams, A: number): number => (8 / 3) * airFactor(p) * A * A;
 
 export function energy(p: PendulumParams, theta: number, omega: number): number {
   return 0.5 * p.m * p.L * p.L * omega * omega + p.m * p.g * p.L * (1 - Math.cos(theta));
@@ -96,7 +109,7 @@ export function energy(p: PendulumParams, theta: number, omega: number): number 
 export function createState(p: PendulumParams): PendulumState {
   const th = toRad(p.theta0);
   const om = toRad(p.omega0);
-  return { t: 0, y: new Float64Array([th, om, th, om]), E0: energy(p, th, om), crossTimes: [], crossTimesLin: [], maxAbsTheta: Math.abs(th), maxDrift: 0 };
+  return { t: 0, y: new Float64Array([th, om, th, om]), E0: energy(p, th, om), crossTimes: [], crossTimesLin: [], maxAbsTheta: Math.abs(th), maxDrift: 0, peaks: [] };
 }
 
 /**
@@ -139,7 +152,12 @@ export function step(s: PendulumState, p: PendulumParams, dt: number): void {
   if (s.crossTimes.length > 64) s.crossTimes.splice(0, s.crossTimes.length - 64);
   if (s.crossTimesLin.length > 64) s.crossTimesLin.splice(0, s.crossTimesLin.length - 64);
   s.maxAbsTheta = Math.max(s.maxAbsTheta, Math.abs(s.y[0]!));
-  if (p.b === 0 && p.driveA === 0 && s.E0 > 0) {
+  if (prev[1]! !== 0 && Math.sign(s.y[1]!) !== Math.sign(prev[1]!)) {
+    const fr = hermiteCrossing(prev[1]!, k0[1]!, s.y[1]!, k1[1]!, dt, 0);
+    s.peaks.push(Math.abs(prev[0]! + (s.y[0]! - prev[0]!) * fr));
+    if (s.peaks.length > 200) s.peaks.splice(0, s.peaks.length - 200);
+  }
+  if (p.b === 0 && p.kAir === 0 && p.driveA === 0 && s.E0 > 0) {
     s.maxDrift = Math.max(s.maxDrift, Math.abs(energy(p, s.y[0]!, s.y[1]!) - s.E0) / s.E0);
   }
 }
@@ -302,11 +320,12 @@ export const pendulumModel: SimulationModel<PendulumParams, PendulumState> = {
   params,
   defaults,
   presets: [
-    { id: 'small', label: 'Oscilación pequeña', description: '5°: comportamiento casi armónico.', params: { theta0: 5, omega0: 0, b: 0, driveA: 0 } },
-    { id: 'large', label: 'Gran amplitud', description: '150°: muy lejos de la aproximación lineal.', params: { theta0: 150, omega0: 0, b: 0, driveA: 0, showSmallAngle: true } },
-    { id: 'damped', label: 'Amortiguado', description: 'b = 0.3 1/s.', params: { theta0: 60, omega0: 0, b: 0.3, driveA: 0 } },
-    { id: 'over', label: 'Da la vuelta', description: 'Velocidad suficiente para girar sobre el pivote.', params: { L: 1, theta0: 0, omega0: 400, b: 0, driveA: 0 } },
-    { id: 'resonance', label: 'Resonancia', description: 'Excitación cercana a la frecuencia natural.', params: { L: 1, theta0: 0, omega0: 0, b: 0.15, driveA: 0.6, driveW: 3.13 } },
+    { id: 'small', label: 'Oscilación pequeña', description: '5°: comportamiento casi armónico.', params: { theta0: 5, omega0: 0, b: 0, driveA: 0, kAir: 0 } },
+    { id: 'large', label: 'Gran amplitud', description: '150°: muy lejos de la aproximación lineal.', params: { theta0: 150, omega0: 0, b: 0, driveA: 0, showSmallAngle: true, kAir: 0 } },
+    { id: 'damped', label: 'Amortiguado', description: 'b = 0.3 1/s.', params: { theta0: 60, omega0: 0, b: 0.3, driveA: 0, kAir: 0 } },
+    { id: 'over', label: 'Da la vuelta', description: 'Velocidad suficiente para girar sobre el pivote.', params: { L: 1, theta0: 0, omega0: 400, b: 0, driveA: 0, kAir: 0 } },
+    { id: 'air', label: 'Con aire', description: 'Pelota ligera: el aire frena sobre todo las oscilaciones grandes.', params: { L: 1.5, theta0: 60, omega0: 0, m: 0.06, b: 0, kAir: 0.002, driveA: 0 } },
+    { id: 'resonance', label: 'Resonancia', description: 'Excitación cercana a la frecuencia natural.', params: { L: 1, theta0: 0, omega0: 0, b: 0.15, driveA: 0.6, driveW: 3.13, kAir: 0 } },
   ],
   validate(raw) {
     const r = validateScalars<PendulumParams>(raw, params, defaults);
@@ -328,7 +347,7 @@ export const pendulumModel: SimulationModel<PendulumParams, PendulumState> = {
     return next;
   },
   createState,
-  cloneState: (s) => ({ ...s, y: new Float64Array(s.y), crossTimes: s.crossTimes.slice(), crossTimesLin: s.crossTimesLin.slice() }),
+  cloneState: (s) => ({ ...s, y: new Float64Array(s.y), crossTimes: s.crossTimes.slice(), crossTimesLin: s.crossTimesLin.slice(), peaks: s.peaks.slice() }),
   step,
   dt: pendulumDt,
   stepQuantum: (p) => Math.max(pendulumDt(p), 0.02 * pendulumSpeed(p)),
@@ -358,6 +377,10 @@ export const pendulumModel: SimulationModel<PendulumParams, PendulumState> = {
       { id: 'T0', label: 'Ángulo pequeño 2π√(L/g)', symbol: 'T₀', value: smallAnglePeriod(p), unit: 's', precision: 4, level: 'explore', kind: 'predicted' },
       { id: 'Tex', label: 'Periodo exacto (sin rozamiento)', symbol: 'T', value: exact, unit: 's', precision: 4, level: 'learn', kind: 'predicted', note: exact === null ? 'Da la vuelta completa' : undefined },
       { id: 'TL', label: 'Periodo del péndulo lineal (medido)', symbol: 'T_lin', value: TL, unit: 's', precision: 4, level: 'advanced', kind: 'result' },
+      ...(p.kAir > 0 ? [
+        { id: 'peak', label: 'Amplitud de la última oscilación', symbol: 'θ_max', value: s.peaks.length ? toDeg(s.peaks[s.peaks.length - 1]!) : null, unit: '°', precision: 2, level: 'explore', kind: 'result', note: s.peaks.length ? `${s.peaks.length} puntos de retorno` : undefined } as Measurement,
+        { id: 'airLoss', label: 'Pérdida por oscilación (aire, fórmula)', symbol: '(8/3)(kL/m)A²', value: toDeg(airAmplitudeLoss(p, s.peaks.length ? s.peaks[s.peaks.length - 1]! : Math.abs(toRad(p.theta0)))), unit: '°', precision: 3, level: 'learn', kind: 'predicted', note: 'Aproximación de amplitud pequeña' } as Measurement,
+      ] : []),
       { id: 'amp', label: 'Amplitud (energía inicial)', symbol: 'θ_max', value: amplitude(p) !== null ? toDeg(amplitude(p)!) : null, unit: '°', precision: 1, level: 'learn', kind: 'predicted' },
     ];
     return m;
@@ -403,7 +426,7 @@ export const pendulumModel: SimulationModel<PendulumParams, PendulumState> = {
   },
   diagnostics(s, p) {
     const out: Diagnostic[] = [{ id: 'dt', level: 'info', message: `RK4 con Δt = ${formatNumber(pendulumDt(p) * 1000)} ms (${Math.round(smallAnglePeriod(p) / pendulumDt(p))} pasos por periodo).` }];
-    if (p.b === 0 && p.driveA === 0 && s.E0 > 0) {
+    if (p.b === 0 && p.kAir === 0 && p.driveA === 0 && s.E0 > 0) {
       const drift = Math.abs(energy(p, s.y[0]!, s.y[1]!) - s.E0) / s.E0;
       out.push({ id: 'drift', level: drift > 1e-4 ? 'warning' : 'info', message: `Conservación de la energía: |ΔE/E₀| = ${drift.toExponential(2)}.` });
     }
@@ -452,7 +475,7 @@ export const pendulumModel: SimulationModel<PendulumParams, PendulumState> = {
       { id: 'q2', prompt: 'Un péndulo con el doble de masa (misma L)…', options: ['Oscila más rápido', 'Oscila más lento', 'Tiene el mismo periodo', 'No oscila'], correct: 2, feedback: 'La masa se cancela en la ecuación del péndulo simple.' },
       { id: 'q3', prompt: 'Al aumentar la amplitud a 90°, el periodo real comparado con 2π√(L/g) es…', options: ['Menor', 'Igual', 'Mayor', 'Cero'], correct: 2, feedback: 'sin θ < θ: la fuerza recuperadora es menor que la lineal y el péndulo tarda más (≈18 % a 90°).' },
     ],
-    assumptions: ['Hilo inextensible y sin masa; masa puntual.', 'Pivote sin rozamiento salvo el término viscoso bθ′.', 'Gravedad uniforme; sin resistencia del aire cuadrática.', 'El movimiento está en un plano.'],
+    assumptions: ['Hilo inextensible y sin masa; masa puntual.', 'Pivote sin rozamiento salvo el término viscoso bθ′.', 'Gravedad uniforme; resistencia del aire opcional, cuadrática (F = k v²).', 'El movimiento está en un plano.'],
     limitations: ['Un hilo real se destensa si la masa pasa por encima del pivote con poca velocidad; aquí se modela como una barra rígida sin masa.', 'El rozamiento real suele combinar términos viscosos y secos (de Coulomb).', 'Con excitación fuerte el sistema puede ser caótico: pequeñas diferencias iniciales crecen rápidamente.'],
     numerics: [
       { title: 'Integrador', body: 'RK4 con paso fijo de ≤ 1 ms (al menos 4000 pasos por periodo). La conservación de la energía se comprueba en el panel de diagnóstico.' },

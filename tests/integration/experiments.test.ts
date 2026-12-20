@@ -561,3 +561,35 @@ describe('relativity experiments can be completed', () => {
     expect(check(e, 'contraction').done).toBe(true);
   });
 });
+
+describe('realism experiments can be completed', () => {
+  it('circuits/max-power (R₁ + R₂ = r)', () => {
+    const e = start(circuitModel, 'max-power');
+    set(e, { R1: 2.5, R2: 2.5 });
+    const c = check(e, 'max-power');
+    expect(c.done).toBe(true);
+    expect(c.score).toBeCloseTo(81 / 20, 6);
+  });
+  it('collisions/gentle-touch (u₁ = 0.3 m/s)', () => {
+    const e = start(collisionModel, 'gentle-touch');
+    run(e);
+    expect(check(e, 'gentle-touch').done).toBe(false);
+    const d = 7 - 2 - 0.8, mu = 0.2;
+    set(e, { v1: Math.sqrt(2 * mu * 9.81 * d + 0.09) });
+    e.reset();
+    run(e);
+    const c = check(e, 'gentle-touch');
+    expect(c.done).toBe(true);
+    expect(c.score).toBeCloseTo(0.3, 6);
+  });
+  it('spring/dry-friction', () => {
+    const e = start(springModel, 'dry-friction');
+    set(e, { mu: 0.05 });
+    e.reset();
+    run(e);
+    const c = check(e, 'dry-friction');
+    expect(c.done).toBe(true);
+    // δ = μmg/k = 0.024525 m; stops: ceil((0.4 − δ)/(2δ)) = 8.
+    expect(c.score).toBe(8);
+  });
+});
